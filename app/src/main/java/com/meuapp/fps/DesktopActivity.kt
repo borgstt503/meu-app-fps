@@ -1,5 +1,6 @@
 package com.meuapp.fps
 
+import android.accessibilityservice.AccessibilityService
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -53,8 +54,6 @@ class DesktopActivity : Activity() {
     private var bateriaTxt: TextView? = null
     private var areaView: GridLayout? = null
     private var centroView: LinearLayout? = null
-    private var logoView: View? = null
-    private var pesquisaView: View? = null
     private var todosApps: List<ResolveInfo> = emptyList()
     private var ferrs: List<Ferr> = emptyList()
     private var ultX = 0
@@ -133,6 +132,15 @@ class DesktopActivity : Activity() {
 
     private fun abrirTela(cls: Class<*>) {
         startActivity(Intent(this, cls))
+    }
+
+    private fun nav(acao: Int) {
+        val s = TeclaService.instancia
+        if (s == null) {
+            Toast.makeText(this, "Ative o serviço Sent atalhos em Acessibilidade", Toast.LENGTH_LONG).show()
+        } else {
+            s.acaoGlobal(acao)
+        }
     }
 
     private fun abrirJanelaWeb(titulo: String, url: String) {
@@ -486,7 +494,7 @@ class DesktopActivity : Activity() {
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.END
         )
-        lp.bottomMargin = dp(54)
+        lp.bottomMargin = dp(50)
         lp.rightMargin = dp(8)
         v.layoutParams = lp
         r.addView(v)
@@ -727,8 +735,11 @@ class DesktopActivity : Activity() {
                 "SISTEMA",
                 listOf(
                     linhaCfg("Painel rápido", null) { alternarPainel() },
+                    linhaCfg("Notificações", null) { nav(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS) },
                     linhaCfg("Gerenciador de tarefas", null) { abrirTela(GerenciadorActivity::class.java) },
                     linhaCfg("Fechar apps (liberar RAM)", null) { limparApps() },
+                    linhaCfg("Bloquear tela", null) { nav(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) },
+                    linhaCfg("Menu de energia", null) { nav(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG) },
                     linhaCfg("Configurações", null) { abrirTela(MainActivity::class.java) }
                 )
             )
@@ -803,7 +814,8 @@ class DesktopActivity : Activity() {
                         Atalhos.escolher(this, "Velocidade do mouse", listOf("Lenta", "Normal", "Rápida")) { i ->
                             velocidadeCursor(if (i == 0) -4 else if (i == 1) 0 else 5)
                         }
-                    }
+                    },
+                    linhaCfg("Teste de DPI", null) { abrirTela(DpiActivity::class.java) }
                 )
             )
         )
@@ -868,7 +880,7 @@ class DesktopActivity : Activity() {
     private fun iconeBarra(p: String): ImageView {
         val img = ImageView(this)
         img.setImageDrawable(iconeDoPacote(p))
-        img.setPadding(dp(4), dp(4), dp(4), dp(4))
+        img.setPadding(dp(3), dp(3), dp(3), dp(3))
         val lp = LinearLayout.LayoutParams(dp(34), dp(34))
         lp.setMargins(dp(3), 0, dp(3), 0)
         img.layoutParams = lp
@@ -883,43 +895,65 @@ class DesktopActivity : Activity() {
     private fun preencherBarra() {
         val c = centroView ?: return
         c.removeAllViews()
-        logoView?.let { c.addView(it) }
-        pesquisaView?.let { c.addView(it) }
         for (p in lerLista("barra_lista", padraoBarra())) {
             c.addView(iconeBarra(p))
         }
         Atalhos.aplicarFonte(c, tf)
     }
 
-    private fun logoIniciar(): FrameLayout {
-        val caixa = FrameLayout(this)
-        val lpCaixa = LinearLayout.LayoutParams(dp(34), dp(34))
-        lpCaixa.setMargins(dp(3), 0, dp(6), 0)
+    private fun botaoApps(): LinearLayout {
+        val caixa = LinearLayout(this)
+        caixa.gravity = Gravity.CENTER
+        val lpCaixa = LinearLayout.LayoutParams(dp(38), dp(38))
+        lpCaixa.setMargins(dp(2), 0, dp(4), 0)
         caixa.layoutParams = lpCaixa
 
-        val logo = GridLayout(this)
-        logo.rowCount = 2
-        logo.columnCount = 2
-        for (i in 0 until 4) {
+        val g = GridLayout(this)
+        g.rowCount = 3
+        g.columnCount = 3
+        for (i in 0 until 9) {
             val q = View(this)
-            q.setBackgroundColor(roxo)
+            val s = GradientDrawable()
+            s.setColor(Color.WHITE)
+            s.cornerRadius = dp(1).toFloat()
+            q.background = s
             val lp = GridLayout.LayoutParams()
-            lp.width = dp(9)
-            lp.height = dp(9)
+            lp.width = dp(4)
+            lp.height = dp(4)
             lp.setMargins(dp(1), dp(1), dp(1), dp(1))
             q.layoutParams = lp
-            logo.addView(q)
+            g.addView(q)
         }
-        caixa.addView(
-            logo,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            )
-        )
+        caixa.addView(g)
         caixa.setOnClickListener { alternarIniciar() }
         return caixa
+    }
+
+    private fun navTexto(t: String, acao: () -> Unit): TextView {
+        val v = TextView(this)
+        v.text = t
+        v.setTextColor(Color.WHITE)
+        v.textSize = 16f
+        v.gravity = Gravity.CENTER
+        v.setPadding(dp(12), 0, dp(12), 0)
+        v.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.MATCH_PARENT
+        )
+        v.setOnClickListener {
+            fecharMenus()
+            acao()
+        }
+        return v
+    }
+
+    private fun separador(): View {
+        val s = View(this)
+        s.setBackgroundColor(Color.argb(0x40, 255, 255, 255))
+        val lp = LinearLayout.LayoutParams(dp(1), dp(22))
+        lp.setMargins(dp(6), 0, dp(6), 0)
+        s.layoutParams = lp
+        return s
     }
 
     @Deprecated("Deprecated in Java")
@@ -992,80 +1026,52 @@ class DesktopActivity : Activity() {
         }
         areaView = area
 
-        val barra = FrameLayout(this)
-        barra.setBackgroundColor(Atalhos.comAlfa(corFundoT, 0xE6))
+        val fundoBarra = GradientDrawable()
+        fundoBarra.setColor(Atalhos.comAlfa(corFundoT, 0xF2))
+        fundoBarra.setStroke(dp(1), Atalhos.comAlfa(corBordaT, 0x99))
+
+        val barra = LinearLayout(this)
+        barra.orientation = LinearLayout.HORIZONTAL
+        barra.gravity = Gravity.CENTER_VERTICAL
+        barra.background = fundoBarra
+        barra.setPadding(dp(8), 0, dp(8), 0)
         barra.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
         )
 
-        val filete = View(this)
-        filete.setBackgroundColor(Atalhos.comAlfa(corBordaT, 0x66))
-        barra.addView(
-            filete,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(1))
-        )
+        barra.addView(botaoApps())
+        barra.addView(navTexto("|||") { nav(AccessibilityService.GLOBAL_ACTION_RECENTS) })
+        barra.addView(navTexto("○") { })
+        barra.addView(navTexto("‹") { nav(AccessibilityService.GLOBAL_ACTION_BACK) })
+        barra.addView(separador())
 
         val centro = LinearLayout(this)
         centro.orientation = LinearLayout.HORIZONTAL
         centro.gravity = Gravity.CENTER_VERTICAL
-        centro.setPadding(0, dp(1), 0, 0)
         centroView = centro
+        barra.addView(centro)
 
-        logoView = logoIniciar()
+        val espaco = View(this)
+        espaco.layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        barra.addView(espaco)
 
-        val pesquisa = TextView(this)
-        pesquisa.text = "Pesquisar"
-        pesquisa.setTextColor(roxoTexto)
-        pesquisa.textSize = 12f
-        pesquisa.gravity = Gravity.CENTER_VERTICAL
-        pesquisa.setPadding(dp(16), 0, dp(16), 0)
-        pesquisa.background = arred(Atalhos.comAlfa(roxo, 0x33), 16)
-        val lpPesquisa = LinearLayout.LayoutParams(dp(150), dp(30))
-        lpPesquisa.rightMargin = dp(10)
-        pesquisa.layoutParams = lpPesquisa
-        pesquisa.setOnClickListener { alternarIniciar() }
-        pesquisaView = pesquisa
-
-        barra.addView(
-            centro,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER_HORIZONTAL
-            )
-        )
-
-        val direita = LinearLayout(this)
-        direita.orientation = LinearLayout.HORIZONTAL
-        direita.gravity = Gravity.CENTER_VERTICAL
-        direita.setPadding(0, dp(1), dp(10), 0)
-
-        val seta = TextView(this)
-        seta.text = "^"
-        seta.setTextColor(Color.WHITE)
-        seta.textSize = 18f
-        seta.gravity = Gravity.CENTER
-        seta.setPadding(dp(10), 0, dp(10), 0)
-        seta.setOnClickListener { alternarBandeja() }
+        val seta = navTexto("⋯") { alternarBandeja() }
+        barra.addView(seta)
 
         val bandeja = TextView(this)
         bandeja.setTextColor(Color.WHITE)
         bandeja.textSize = 11f
         bandeja.maxLines = 1
         bandeja.gravity = Gravity.CENTER
-        bandeja.setPadding(dp(10), 0, dp(10), 0)
-        bandeja.background = arred(Atalhos.comAlfa(roxo, 0x22), 8)
-        val lpBandeja = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)
-        )
-        lpBandeja.rightMargin = dp(8)
-        bandeja.layoutParams = lpBandeja
+        bandeja.setPadding(dp(8), 0, dp(8), 0)
         bandeja.setOnClickListener { alternarPainel() }
         bateriaTxt = bandeja
+        barra.addView(bandeja)
 
         val relogio = LinearLayout(this)
         relogio.orientation = LinearLayout.VERTICAL
         relogio.gravity = Gravity.END
+        relogio.setPadding(dp(4), 0, dp(4), 0)
         relogio.setOnClickListener { alternarPainel() }
 
         val hora = TextClock(this)
@@ -1080,24 +1086,13 @@ class DesktopActivity : Activity() {
         data.format24Hour = "dd/MM/yyyy"
         data.format12Hour = "dd/MM/yyyy"
         data.setTextColor(roxoSuave)
-        data.textSize = 10f
+        data.textSize = 9f
         data.maxLines = 1
         data.gravity = Gravity.END
 
         relogio.addView(hora)
         relogio.addView(data)
-        direita.addView(seta)
-        direita.addView(bandeja)
-        direita.addView(relogio)
-
-        barra.addView(
-            direita,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                Gravity.END
-            )
-        )
+        barra.addView(relogio)
 
         coluna.addView(area)
         coluna.addView(barra)
@@ -1107,9 +1102,10 @@ class DesktopActivity : Activity() {
         val mi = montarMenuIniciar()
         val lpMi = FrameLayout.LayoutParams(
             minOf(dp(400), larguraTela - dp(16)), FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            Gravity.BOTTOM or Gravity.START
         )
-        lpMi.bottomMargin = dp(54)
+        lpMi.bottomMargin = dp(50)
+        lpMi.leftMargin = dp(8)
         mi.layoutParams = lpMi
         menuIniciar = mi
         r.addView(mi)
@@ -1119,7 +1115,7 @@ class DesktopActivity : Activity() {
             minOf(dp(300), larguraTela - dp(16)), FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.END
         )
-        lpMb.bottomMargin = dp(54)
+        lpMb.bottomMargin = dp(50)
         lpMb.rightMargin = dp(8)
         mb.layoutParams = lpMb
         menuBandeja = mb
