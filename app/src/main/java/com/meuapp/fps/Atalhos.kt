@@ -1,6 +1,7 @@
 package com.meuapp.fps
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -10,11 +11,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -27,6 +29,46 @@ import android.widget.TextView
 import android.widget.Toast
 import rikka.shizuku.Shizuku
 import java.io.File
+
+private class FundoDrawable(
+    private val bmp: Bitmap,
+    private val zoom: Float,
+    private val ox: Float,
+    private val oy: Float
+) : Drawable() {
+
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    override fun draw(c: Canvas) {
+        val b = bounds
+        val w = b.width().toFloat()
+        val h = b.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+        val s = maxOf(w / bmp.width, h / bmp.height) * zoom
+        val dw = bmp.width * s
+        val dh = bmp.height * s
+        val l = b.left + (w - dw) / 2f + ox * w
+        val t = b.top + (h - dh) / 2f + oy * h
+        c.save()
+        c.clipRect(b)
+        c.drawColor(Color.BLACK)
+        c.drawBitmap(bmp, null, RectF(l, t, l + dw, t + dh), p)
+        c.restore()
+    }
+
+    override fun setAlpha(alpha: Int) {
+        p.alpha = alpha
+    }
+
+    override fun setColorFilter(cf: ColorFilter?) {
+        p.colorFilter = cf
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int {
+        return PixelFormat.OPAQUE
+    }
+}
 
 object Atalhos {
 
@@ -72,8 +114,8 @@ object Atalhos {
         "Imagem da galeria"
     )
 
-    val escalas = floatArrayOf(0.7f, 0.8f, 0.9f, 1.0f, 1.15f, 1.3f)
-    val nomesEscala = listOf("70%", "80%", "90%", "100%", "115%", "130%")
+    val escalas = floatArrayOf(0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f, 1.15f, 1.3f)
+    val nomesEscala = listOf("40%", "50%", "60%", "70%", "80%", "90%", "100%", "115%", "130%")
 
     val nomesTema = listOf("Roxo", "Azul", "Verde", "Vermelho", "Laranja", "Rosa", "Ciano", "Cinza")
     private val acentos = listOf("#B388FF", "#64B5F6", "#69F0AE", "#FF6B6B", "#FFAB40", "#FF80AB", "#4DD0E1", "#B0BEC5")
@@ -84,6 +126,9 @@ object Atalhos {
     private val clarosTema = listOf("#E4D4FF", "#D4E8FF", "#D4FFE6", "#FFD4D4", "#FFE8D4", "#FFD4E8", "#D4F8FF", "#EEEEEE")
 
     var cursorImg: Bitmap? = null
+
+    private var fundoCache: Bitmap? = null
+    private var fundoMod = 0L
 
     private fun prefs(c: Context) = c.getSharedPreferences("cfg", Context.MODE_PRIVATE)
 
@@ -101,6 +146,25 @@ object Atalhos {
 
     fun setB(c: Context, k: String, v: Boolean) {
         prefs(c).edit().putBoolean(k, v).apply()
+    }
+
+    fun getF(c: Context, k: String, padrao: Float): Float {
+        return prefs(c).getFloat(k, padrao)
+    }
+
+    fun setF(c: Context, k: String, v: Float) {
+        prefs(c).edit().putFloat(k, v).apply()
+    }
+
+    fun assinatura(c: Context): String {
+        val p = prefs(c)
+        return listOf(
+            p.getInt("tema", 0), p.getInt("fonte", 0), p.getInt("escala2", 6),
+            p.getInt("cursor", 0), p.getInt("jan_tam", 1),
+            p.getFloat("fundo_zoom", 1f), p.getFloat("fundo_ox", 0f), p.getFloat("fundo_oy", 0f),
+            File(c.filesDir, "fundo.img").lastModified(),
+            File(c.filesDir, "cursor.img").lastModified()
+        ).joinToString("|")
     }
 
     fun indiceTema(c: Context): Int {
@@ -154,7 +218,11 @@ object Atalhos {
     }
 
     fun indiceEscala(c: Context): Int {
-        return getI(c, "escala", 3).coerceIn(0, escalas.size - 1)
+        return getI(c, "escala2", 6).coerceIn(0, escalas.size - 1)
+    }
+
+    fun definirEscala(c: Context, i: Int) {
+        setI(c, "escala2", i)
     }
 
     fun bloqueio(c: Context): Boolean {
@@ -305,6 +373,10 @@ object Atalhos {
         return PointerIcon.create(bmp, h.first, h.second)
     }
 
+    fun aplicarPonteiro(v: View) {
+        v.pointerIcon = pointerIcon(v.context)
+    }
+
     fun fundoPadrao(): Drawable {
         return GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
@@ -312,9 +384,10 @@ object Atalhos {
         )
     }
 
-    fun fundoDrawable(c: Context): Drawable {
+    private fun carregarFundo(c: Context): Bitmap? {
         val f = File(c.filesDir, "fundo.img")
-        if (!f.exists()) return fundoPadrao()
+        if (!f.exists()) return null
+        if (fundoCache != null && fundoMod == f.lastModified()) return fundoCache
         return try {
             val o = BitmapFactory.Options()
             o.inJustDecodeBounds = true
@@ -323,11 +396,37 @@ object Atalhos {
             while (o.outWidth / s > 2000 || o.outHeight / s > 2000) s *= 2
             val o2 = BitmapFactory.Options()
             o2.inSampleSize = s
-            val bmp = BitmapFactory.decodeFile(f.path, o2)
-            if (bmp != null) BitmapDrawable(c.resources, bmp) else fundoPadrao()
+            val b = BitmapFactory.decodeFile(f.path, o2)
+            fundoCache = b
+            fundoMod = f.lastModified()
+            b
         } catch (e: Throwable) {
-            fundoPadrao()
+            null
         }
+    }
+
+    fun temFundo(c: Context): Boolean {
+        return File(c.filesDir, "fundo.img").exists()
+    }
+
+    fun fundoComAjuste(c: Context, zoom: Float, ox: Float, oy: Float): Drawable {
+        val b = carregarFundo(c) ?: return fundoPadrao()
+        return FundoDrawable(b, zoom, ox, oy)
+    }
+
+    fun fundoDrawable(c: Context): Drawable {
+        return fundoComAjuste(
+            c,
+            getF(c, "fundo_zoom", 1f),
+            getF(c, "fundo_ox", 0f),
+            getF(c, "fundo_oy", 0f)
+        )
+    }
+
+    fun salvarFundoAjuste(c: Context, zoom: Float, ox: Float, oy: Float) {
+        setF(c, "fundo_zoom", zoom)
+        setF(c, "fundo_ox", ox)
+        setF(c, "fundo_oy", oy)
     }
 
     fun salvarFundo(c: Context, uri: Uri): Boolean {
@@ -337,6 +436,7 @@ object Atalhos {
                     entrada.copyTo(saida)
                 }
             }
+            salvarFundoAjuste(c, 1f, 0f, 0f)
             true
         } catch (e: Throwable) {
             false
@@ -345,6 +445,8 @@ object Atalhos {
 
     fun apagarFundo(c: Context) {
         File(c.filesDir, "fundo.img").delete()
+        fundoCache = null
+        salvarFundoAjuste(c, 1f, 0f, 0f)
     }
 
     fun instalado(c: Context, pacote: String): Boolean {
@@ -405,6 +507,71 @@ object Atalhos {
         Handler(Looper.getMainLooper()).post {
             Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
         }
+    }
+
+    fun overlayRodando(c: Context): Boolean {
+        return try {
+            val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            @Suppress("DEPRECATION")
+            am.getRunningServices(100).any {
+                it.service.className == OverlayService::class.java.name
+            }
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
+    fun navegacaoOculta(c: Context): Boolean {
+        return getB(c, "nav_oculta", false)
+    }
+
+    private fun overlayNav(modo: String): String {
+        val nome = when (modo) {
+            "2" -> "gestural"
+            "1" -> "twobutton"
+            else -> "threebutton"
+        }
+        return rodar("cmd overlay enable com.android.internal.systemui.navbar." + nome + " 2>&1")
+    }
+
+    fun ocultarNavegacao(c: Context) {
+        if (!shizukuOk()) {
+            aviso(c, "Ligue o Shizuku e autorize o app")
+            return
+        }
+        Thread {
+            val p = prefs(c)
+            val antes = rodar("settings get secure navigation_mode").trim()
+            if (antes == "2") {
+                p.edit().putBoolean("nav_oculta", true).putString("nav_antes", "2").apply()
+                aviso(c, "A navegação por gestos já estava ativa")
+                return@Thread
+            }
+            val r = overlayNav("2")
+            Thread.sleep(1000)
+            val novo = rodar("settings get secure navigation_mode").trim()
+            if (novo == "2") {
+                p.edit().putString("nav_antes", antes).putBoolean("nav_oculta", true).apply()
+                aviso(c, "Barra de navegação escondida. Se os gestos não funcionarem, use a barra do Sent (F3)")
+            } else {
+                overlayNav(antes)
+                aviso(c, "O Android não aceitou esconder a barra: " + r.take(100))
+            }
+        }.start()
+    }
+
+    fun restaurarNavegacao(c: Context) {
+        if (!shizukuOk()) {
+            aviso(c, "Ligue o Shizuku e autorize o app")
+            return
+        }
+        Thread {
+            val p = prefs(c)
+            val antes = p.getString("nav_antes", "0") ?: "0"
+            overlayNav(antes)
+            p.edit().putBoolean("nav_oculta", false).apply()
+            aviso(c, "Barra de navegação restaurada")
+        }.start()
     }
 
     fun abrirNormal(c: Context, pacote: String) {
