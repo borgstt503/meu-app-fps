@@ -1,7 +1,6 @@
 package com.meuapp.fps
 
 import android.accessibilityservice.AccessibilityService
-import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -15,6 +14,7 @@ import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +27,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -52,8 +53,15 @@ class TeclaService : AccessibilityService() {
     private var controle: View? = null
     private var faixa: View? = null
     private var alca: View? = null
+    private var pontoView: View? = null
     private var ultimoF5 = 0L
     private var ultBorda = 0L
+    private var emDesktop = false
+    private var navPorF4 = false
+
+    @Volatile
+    private var autoAtivo = false
+
     private val handler = Handler(Looper.getMainLooper())
 
     private val ocultarRun = Runnable {
@@ -92,6 +100,20 @@ class TeclaService : AccessibilityService() {
         performGlobalAction(a)
     }
 
+    fun autoLigado(): Boolean {
+        return autoAtivo
+    }
+
+    fun desktopVisivel(v: Boolean) {
+        emDesktop = v
+        if (v) {
+            esconderTaskbar()
+            removerBorda()
+        } else {
+            atualizarBorda()
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instancia = this
@@ -108,6 +130,7 @@ class TeclaService : AccessibilityService() {
     }
 
     private fun mostrarPorBorda() {
+        if (emDesktop) return
         val agora = System.currentTimeMillis()
         if (agora - ultBorda < 900) return
         ultBorda = agora
@@ -129,6 +152,7 @@ class TeclaService : AccessibilityService() {
 
     fun atualizarBorda() {
         removerBorda()
+        if (emDesktop) return
         if (wm == null) wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
         if (Atalhos.getB(this, "borda", true)) {
@@ -238,8 +262,39 @@ class TeclaService : AccessibilityService() {
             x.contains("firefox") || x.contains("brave") || x.contains("edge")
     }
 
+    private fun ajustarVolume(sobe: Boolean) {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                if (sobe) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                AudioManager.FLAG_SHOW_UI
+            )
+        } catch (e: Throwable) {
+        }
+    }
+
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val k = event.keyCode
+        val baixo = event.action == KeyEvent.ACTION_DOWN
+
+        if (k == KeyEvent.KEYCODE_SCROLL_LOCK || k == KeyEvent.KEYCODE_BREAK) {
+            if (baixo && event.repeatCount == 0) alternarAutoClique()
+            return true
+        }
+
+        val vol = Atalhos.getI(this, "vol_teclas", 1)
+        if (vol == 1 && (k == KeyEvent.KEYCODE_NUMPAD_ADD || k == KeyEvent.KEYCODE_NUMPAD_SUBTRACT)) {
+            if (baixo) ajustarVolume(k == KeyEvent.KEYCODE_NUMPAD_ADD)
+            return true
+        }
+        if (vol == 2 && !event.isCtrlPressed && !event.isAltPressed &&
+            (k == KeyEvent.KEYCODE_EQUALS || k == KeyEvent.KEYCODE_PLUS || k == KeyEvent.KEYCODE_MINUS)
+        ) {
+            if (baixo) ajustarVolume(k != KeyEvent.KEYCODE_MINUS)
+            return false
+        }
+
         val tratar = k == KeyEvent.KEYCODE_F1 || k == KeyEvent.KEYCODE_F2 ||
             k == KeyEvent.KEYCODE_F3 || k == KeyEvent.KEYCODE_F4 ||
             k == KeyEvent.KEYCODE_F5 || k == KeyEvent.KEYCODE_F6 ||
@@ -253,7 +308,7 @@ class TeclaService : AccessibilityService() {
             if (p == null || ignorar(p) || ehNavegador(p)) return false
         }
 
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+        if (baixo && event.repeatCount == 0) {
             when (k) {
                 KeyEvent.KEYCODE_F1 -> recentes()
                 KeyEvent.KEYCODE_F2 -> alternarControle()
@@ -272,6 +327,89 @@ class TeclaService : AccessibilityService() {
             }
         }
         return true
+    }
+
+    fun alternarAutoClique() {
+        if (autoAtivo) {
+            autoAtivo = false
+            Atalhos.aviso(this, "Auto click desligado")
+            return
+        }
+        if (!Atalhos.shizukuOk()) {
+            Atalhos.aviso(this, "Ligue o Shizuku e autorize o app")
+            return
+        }
+        val x = Atalhos.getI(this, "ac_x", -1)
+        val y = Atalhos.getI(this, "ac_y", -1)
+        if (x < 0 || y < 0) {
+            Atalhos.aviso(this, "Defina o ponto do auto click")
+            definirPontoAutoClique()
+            return
+        }
+        val ms = Atalhos.getI(this, "ac_ms", 500).toLong()
+        autoAtivo = true
+        Atalhos.aviso(this, "Auto click ligado. Scroll Lock ou Pause desliga")
+        Thread {
+            while (autoAtivo) {
+                Atalhos.rodar("input tap " + x + " " + y)
+                try {
+                    Thread.sleep(ms)
+                } catch (e: Throwable) {
+                }
+            }
+        }.start()
+    }
+
+    private fun esconderPonto() {
+        try {
+            pontoView?.let { wm?.removeView(it) }
+        } catch (e: Throwable) {
+        }
+        pontoView = null
+    }
+
+    fun definirPontoAutoClique() {
+        if (wm == null) wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        esconderPonto()
+
+        val caixa = FrameLayout(this)
+        caixa.setBackgroundColor(Color.argb(0x66, 0, 0, 0))
+        val t = TextView(this)
+        t.text = "Toque ou clique onde o auto click deve clicar\n(some sozinho em 10 segundos)"
+        t.setTextColor(Color.WHITE)
+        t.textSize = 18f
+        t.gravity = Gravity.CENTER
+        caixa.addView(
+            t,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        caixa.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_UP) {
+                val x = e.rawX.toInt()
+                val y = e.rawY.toInt()
+                Atalhos.setI(this, "ac_x", x)
+                Atalhos.setI(this, "ac_y", y)
+                esconderPonto()
+                Atalhos.aviso(this, "Ponto definido: " + x + ", " + y)
+            }
+            true
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        wm?.addView(caixa, params)
+        pontoView = caixa
+        handler.postDelayed({ esconderPonto() }, 10000)
     }
 
     private fun enviarJanela(acao: String) {
@@ -355,6 +493,10 @@ class TeclaService : AccessibilityService() {
             if (travado) {
                 Atalhos.rodar("am task lock stop")
                 Atalhos.aviso(this, "Tela desafixada")
+                if (navPorF4) {
+                    navPorF4 = false
+                    Atalhos.restaurarNavegacao(this)
+                }
                 return@Thread
             }
             val r = Atalhos.rodar("dumpsys activity activities | grep ResumedActivity")
@@ -368,6 +510,10 @@ class TeclaService : AccessibilityService() {
                 Atalhos.aviso(this, "Falhou: " + saida.take(120))
             } else {
                 Atalhos.aviso(this, "Tela fixada. Aperte F4 de novo para soltar")
+                if (Atalhos.getB(this, "f4_nav", true) && !Atalhos.navegacaoOculta(this)) {
+                    navPorF4 = true
+                    Atalhos.ocultarNavegacao(this)
+                }
             }
         }.start()
     }
@@ -488,20 +634,8 @@ class TeclaService : AccessibilityService() {
         if (Atalhos.shizukuOk()) rodarRes("wm size")
     }
 
-    private fun overlayRodando(): Boolean {
-        return try {
-            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            @Suppress("DEPRECATION")
-            am.getRunningServices(100).any {
-                it.service.className == OverlayService::class.java.name
-            }
-        } catch (e: Throwable) {
-            false
-        }
-    }
-
     private fun alternarOverlayFps() {
-        if (overlayRodando()) {
+        if (Atalhos.overlayRodando(this)) {
             stopService(Intent(this, OverlayService::class.java))
             return
         }
@@ -512,7 +646,7 @@ class TeclaService : AccessibilityService() {
         try {
             startForegroundService(Intent(this, OverlayService::class.java))
         } catch (e: Throwable) {
-            Atalhos.aviso(this, "Não foi possível ligar o overlay")
+            Atalhos.aviso(this, "Não foi possível ligar o FPS")
         }
     }
 
@@ -937,7 +1071,7 @@ class TeclaService : AccessibilityService() {
             esconderTaskbar()
             alternarControle()
         })
-        col.addView(itemFerramenta("FPS e hora (F10)") {
+        col.addView(itemFerramenta("FPS (F10)") {
             esconderTaskbar()
             alternarOverlayFps()
         })
@@ -945,6 +1079,26 @@ class TeclaService : AccessibilityService() {
             esconderTaskbar()
             alternarResolucao()
         })
+        col.addView(itemFerramenta(if (autoAtivo) "Desligar auto click" else "Ligar auto click") {
+            esconderTaskbar()
+            alternarAutoClique()
+        })
+        col.addView(itemFerramenta("Definir ponto do auto click") {
+            esconderTaskbar()
+            definirPontoAutoClique()
+        })
+        col.addView(
+            itemFerramenta(
+                if (Atalhos.navegacaoOculta(this)) "Mostrar barra de navegação" else "Esconder barra de navegação"
+            ) {
+                esconderTaskbar()
+                if (Atalhos.navegacaoOculta(this)) {
+                    Atalhos.restaurarNavegacao(this)
+                } else {
+                    Atalhos.ocultarNavegacao(this)
+                }
+            }
+        )
         col.addView(itemFerramenta("Notificações") {
             esconderTaskbar()
             performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
@@ -1099,6 +1253,7 @@ class TeclaService : AccessibilityService() {
     }
 
     private fun alternarTaskbar() {
+        if (emDesktop) return
         if (taskbar != null) {
             esconderTaskbar()
             return
@@ -1196,68 +1351,4 @@ class TeclaService : AccessibilityService() {
         val linha = LinearLayout(this)
         linha.orientation = LinearLayout.HORIZONTAL
         linha.gravity = Gravity.CENTER_VERTICAL
-        linha.background = fundo
-        linha.setPadding(dp(10), dp(6), dp(10), dp(6))
-
-        for (p in pacotesDaBarra()) {
-            val img = ImageView(this)
-            img.setImageDrawable(iconeDe(p))
-            val lp = LinearLayout.LayoutParams(dp(38), dp(38))
-            lp.setMargins(dp(4), 0, dp(4), 0)
-            img.layoutParams = lp
-            img.setPadding(dp(3), dp(3), dp(3), dp(3))
-            img.setOnClickListener {
-                esconder()
-                abrir(p)
-            }
-            img.setOnLongClickListener {
-                esconder()
-                Atalhos.abrirNormal(this, p)
-                true
-            }
-            linha.addView(img)
-        }
-
-        val sol = TextView(this)
-        sol.text = "☀"
-        sol.setTextColor(claro())
-        sol.textSize = 16f
-        sol.setPadding(dp(8), 0, 0, 0)
-        linha.addView(sol)
-        linha.addView(controleBrilho())
-
-        linha.addView(texto("▢", true) { recentes() })
-        linha.addView(texto("☰", false) { alternarPainel() })
-        linha.addView(texto("⛶", true) { alternarResolucao() })
-        linha.addView(texto("×", true) { fecharJanelas() })
-        linha.addView(texto("+", true) { abrirTela(AtalhosActivity::class.java) })
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        )
-        params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        params.y = dp(10)
-
-        wm?.addView(linha, params)
-        barra = linha
-    }
-
-    override fun onUnbind(intent: Intent?): Boolean {
-        removerBorda()
-        esconder()
-        esconderTaskbar()
-        esconderControle()
-        fecharResolucao()
-        instancia = null
-        return super.onUnbind(intent)
-    }
-
-    override fun onDestroy() {
-        instancia = null
-        super.onDestroy()
-    }
-}
+        linha.background = fund
