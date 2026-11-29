@@ -5,9 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -15,30 +15,32 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.TextView
-import rikka.shizuku.Shizuku
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class OverlayService : Service() {
 
     private var wm: WindowManager? = null
     private var texto: TextView? = null
     private val handler = Handler(Looper.getMainLooper())
-    private val formato = SimpleDateFormat("HH:mm", Locale.getDefault())
 
-    @Volatile private var fpsTexto = "--"
-    @Volatile private var ativo = false
+    @Volatile
+    private var fpsTexto = "--"
+
+    @Volatile
+    private var ativo = false
+
     private var camada: String? = null
     private var ultimaBusca = 0L
-
     private val pacotes = listOf("com.dts.freefireth", "com.dts.freefiremax")
 
-    private val relogio = object : Runnable {
+    private val atualiza = object : Runnable {
         override fun run() {
-            texto?.text = "FPS " + fpsTexto + "   " + formato.format(Date())
+            texto?.text = "FPS  " + fpsTexto
             handler.postDelayed(this, 1000)
         }
+    }
+
+    private fun dp(v: Int): Int {
+        return (v * resources.displayMetrics.density).toInt()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -58,7 +60,7 @@ class OverlayService : Service() {
             )
         }
         val notif = Notification.Builder(this, "overlay")
-            .setContentTitle("Overlay ativo")
+            .setContentTitle("FPS ativo")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .build()
         if (Build.VERSION.SDK_INT >= 34) {
@@ -72,10 +74,16 @@ class OverlayService : Service() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val t = TextView(this)
-        t.textSize = 12f
+        t.textSize = when (Atalhos.getI(this, "fps_tam", 0)) {
+            1 -> 14f
+            2 -> 18f
+            else -> 11f
+        }
         t.setTextColor(Color.WHITE)
-        t.setBackgroundColor(0x66000000)
-        t.setPadding(20, 6, 20, 6)
+        t.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        t.letterSpacing = 0.15f
+        t.setShadowLayer(6f, 0f, 0f, Color.BLACK)
+        t.setPadding(dp(6), dp(2), dp(6), dp(2))
         texto = t
 
         val params = WindowManager.LayoutParams(
@@ -84,14 +92,21 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
-        params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        params.y = 8
+        params.gravity = when (Atalhos.getI(this, "fps_pos", 0)) {
+            1 -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            2 -> Gravity.BOTTOM or Gravity.END
+            3 -> Gravity.TOP or Gravity.START
+            else -> Gravity.BOTTOM or Gravity.START
+        }
+        params.x = dp(4)
+        params.y = dp(2)
 
         wm?.addView(t, params)
-        handler.post(relogio)
+        handler.post(atualiza)
     }
 
     private fun iniciarMedicao() {
@@ -102,7 +117,7 @@ class OverlayService : Service() {
                 try {
                     fpsTexto = medir()
                 } catch (e: Throwable) {
-                    fpsTexto = "erro"
+                    fpsTexto = "--"
                 }
                 try {
                     Thread.sleep(1000)
@@ -112,39 +127,8 @@ class OverlayService : Service() {
         }.start()
     }
 
-    private fun rodar(comando: String): String {
-        return try {
-            val metodo = Shizuku::class.java.getDeclaredMethod(
-                "newProcess",
-                Array<String>::class.java,
-                Array<String>::class.java,
-                String::class.java
-            )
-            metodo.isAccessible = true
-            val proc = metodo.invoke(null, arrayOf("sh", "-c", comando), null, null) as Process
-            val saida = proc.inputStream.bufferedReader().readText()
-            proc.waitFor()
-            saida
-        } catch (e: Throwable) {
-            ""
-        }
-    }
-
     private fun medir(): String {
-        val rodando = try {
-            Shizuku.pingBinder()
-        } catch (e: Throwable) {
-            false
-        }
-        if (!rodando) return "(Shizuku off)"
-
-        val autorizado = try {
-            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        } catch (e: Throwable) {
-            false
-        }
-        if (!autorizado) return "(autorizar)"
-
+        if (!Atalhos.shizukuOk()) return "--"
         val agora = System.currentTimeMillis()
         if (camada == null) {
             if (agora - ultimaBusca < 3000) return "?"
@@ -152,8 +136,7 @@ class OverlayService : Service() {
             camada = acharCamada()
             if (camada == null) return "?"
         }
-
-        val saida = rodar("dumpsys SurfaceFlinger --latency '" + camada + "'")
+        val saida = Atalhos.rodar("dumpsys SurfaceFlinger --latency '" + camada + "'")
         val fps = calcular(saida)
         if (fps < 0) {
             camada = null
@@ -163,7 +146,7 @@ class OverlayService : Service() {
     }
 
     private fun acharCamada(): String? {
-        val linhas = rodar("dumpsys SurfaceFlinger --list").lines()
+        val linhas = Atalhos.rodar("dumpsys SurfaceFlinger --list").lines()
         for (l in linhas) {
             val ehJogo = pacotes.any { l.contains(it) }
             val lixo = l.contains("Background") || l.contains("Bounds")
@@ -200,8 +183,13 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         ativo = false
-        handler.removeCallbacks(relogio)
-        texto?.let { wm?.removeView(it) }
+        handler.removeCallbacks(atualiza)
+        texto?.let {
+            try {
+                wm?.removeView(it)
+            } catch (e: Throwable) {
+            }
+        }
         texto = null
         super.onDestroy()
     }
