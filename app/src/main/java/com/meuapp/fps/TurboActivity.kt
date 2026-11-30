@@ -42,8 +42,8 @@ object GameTurbo {
         return prefs(c).getBoolean("turbo_ativo", false)
     }
 
-    fun opcao(c: Context, k: String): Boolean {
-        return prefs(c).getBoolean("turbo_op_" + k, true)
+    fun opcao(c: Context, k: String, padrao: Boolean = true): Boolean {
+        return prefs(c).getBoolean("turbo_op_" + k, padrao)
     }
 
     fun definirOpcao(c: Context, k: String, v: Boolean) {
@@ -225,6 +225,7 @@ class TurboActivity : Activity() {
     private var statusTxt: TextView? = null
     private val h = Handler(Looper.getMainLooper())
     private val tf by lazy { Atalhos.typeface(this) }
+    private val limitesCalor = intArrayOf(0, 40, 42, 45)
 
     private val atualizador = object : Runnable {
         override fun run() {
@@ -271,12 +272,29 @@ class TurboActivity : Activity() {
         return v
     }
 
+    private fun iniciarServico() {
+        try {
+            startForegroundService(Intent(this, TurboService::class.java))
+        } catch (e: Throwable) {
+            Atalhos.aviso(this, "Não foi possível iniciar o Turbo automático")
+        }
+    }
+
+    private fun pararServico() {
+        try {
+            stopService(Intent(this, TurboService::class.java))
+        } catch (e: Throwable) {
+        }
+    }
+
     private fun textoStatus(): String {
         val j = GameTurbo.jogo(this)
         val nomeJogo = if (j.isEmpty()) "nenhum encontrado" else Atalhos.nomeDe(this, j)
         val t = GameTurbo.temperatura(this)
         val quente = if (t >= 42.0) "\n⚠ Celular quente. Faça uma pausa ou tire a capa." else ""
+        val auto = if (GameTurbo.opcao(this, "auto", false)) "ligado" else "desligado"
         return "Turbo: " + (if (GameTurbo.ativo(this)) "LIGADO" else "desligado") +
+            "\nTurbo automático: " + auto +
             "\nJogo: " + nomeJogo +
             "\n" + GameTurbo.memoria(this) +
             "\nTemperatura: " + t + " °C    Bateria: " + GameTurbo.nivelBateria(this) + "%" +
@@ -288,7 +306,7 @@ class TurboActivity : Activity() {
         v.setTextColor(if (ligado) Atalhos.acento(this) else Atalhos.suaveTema(this))
     }
 
-    private fun linhaOpcao(chave: String, titulo: String, sub: String): LinearLayout {
+    private fun linhaBase(): LinearLayout {
         val l = LinearLayout(this)
         l.orientation = LinearLayout.HORIZONTAL
         l.gravity = Gravity.CENTER_VERTICAL
@@ -300,7 +318,10 @@ class TurboActivity : Activity() {
         )
         lp.bottomMargin = dp(6)
         l.layoutParams = lp
+        return l
+    }
 
+    private fun colunaTexto(titulo: String, sub: String): LinearLayout {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -317,35 +338,62 @@ class TurboActivity : Activity() {
 
         col.addView(t)
         col.addView(s)
+        return col
+    }
 
+    private fun linhaOpcao(
+        chave: String,
+        titulo: String,
+        sub: String,
+        padrao: Boolean = true,
+        aoMudar: ((Boolean) -> Unit)? = null
+    ): LinearLayout {
+        val l = linhaBase()
         val v = TextView(this)
         v.textSize = 13f
         v.setPadding(dp(10), 0, 0, 0)
-        pintarValor(v, GameTurbo.opcao(this, chave))
+        pintarValor(v, GameTurbo.opcao(this, chave, padrao))
 
-        l.addView(col)
+        l.addView(colunaTexto(titulo, sub))
         l.addView(v)
         l.setOnClickListener {
-            val novo = !GameTurbo.opcao(this, chave)
+            val novo = !GameTurbo.opcao(this, chave, padrao)
             GameTurbo.definirOpcao(this, chave, novo)
             pintarValor(v, novo)
+            if (aoMudar != null) aoMudar(novo)
+        }
+        return l
+    }
+
+    private fun linhaCalor(): LinearLayout {
+        val l = linhaBase()
+        val atual = Atalhos.getI(this, "turbo_calor", 42)
+        l.addView(
+            colunaTexto(
+                "Aviso de calor",
+                if (atual <= 0) "Desligado" else "Avisa a partir de " + atual + " °C"
+            )
+        )
+        val seta = TextView(this)
+        seta.text = "›"
+        seta.setTextColor(Atalhos.suaveTema(this))
+        seta.textSize = 22f
+        l.addView(seta)
+        l.setOnClickListener {
+            val nomes = listOf("Desligado", "40 °C", "42 °C", "45 °C")
+            AlertDialog.Builder(this)
+                .setTitle("Aviso de calor")
+                .setItems(nomes.toTypedArray()) { _, k ->
+                    Atalhos.setI(this, "turbo_calor", limitesCalor[k])
+                    montar()
+                }
+                .show()
         }
         return l
     }
 
     private fun linhaJogo(): LinearLayout {
-        val l = LinearLayout(this)
-        l.orientation = LinearLayout.HORIZONTAL
-        l.gravity = Gravity.CENTER_VERTICAL
-        l.background = arred(Atalhos.cartaoTema(this), 8)
-        l.setPadding(dp(16), dp(12), dp(16), dp(12))
-        val lp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        lp.bottomMargin = dp(6)
-        l.layoutParams = lp
-
+        val l = linhaBase()
         val j = GameTurbo.jogo(this)
         val t = TextView(this)
         t.text = "Jogo do Turbo: " + (if (j.isEmpty()) "escolher" else Atalhos.nomeDe(this, j))
@@ -460,6 +508,19 @@ class TurboActivity : Activity() {
         c.addView(botaoGrande())
         c.addView(linhaJogo())
 
+        c.addView(rotulo("AUTOMÁTICO"))
+        c.addView(
+            linhaOpcao(
+                "auto", "Turbo automático",
+                "Liga sozinho ao abrir o jogo e desliga ao sair", false
+            ) { ligado ->
+                if (ligado) iniciarServico() else pararServico()
+                statusTxt?.text = textoStatus()
+            }
+        )
+        c.addView(linhaOpcao("auto_fps", "Mostrar FPS ao jogar", "Só no modo automático"))
+        c.addView(linhaCalor())
+
         c.addView(rotulo("O QUE O TURBO FAZ"))
         c.addView(linhaOpcao("fechar", "Fechar apps em segundo plano", "Libera RAM e CPU"))
         c.addView(linhaOpcao("bg", "Impedir que voltem a rodar", "Eles ficam parados até você desligar o Turbo"))
@@ -469,7 +530,7 @@ class TurboActivity : Activity() {
         c.addView(linhaOpcao("bateria", "Desligar economia de bateria", "A economia reduz o desempenho"))
         c.addView(linhaOpcao("scan", "Parar buscas de Wi-Fi e Bluetooth", "Menos coisas rodando por trás"))
         c.addView(linhaOpcao("cache", "Limpar cache dos apps", "Libera espaço e memória"))
-        c.addView(linhaOpcao("abrir", "Abrir o jogo ao ligar", "Já entra no jogo"))
+        c.addView(linhaOpcao("abrir", "Abrir o jogo ao ligar", "Só no botão manual"))
 
         val info = cartao()
         val it = TextView(this)
@@ -492,6 +553,7 @@ class TurboActivity : Activity() {
         super.onResume()
         montar()
         h.post(atualizador)
+        if (GameTurbo.opcao(this, "auto", false) && !TurboService.rodando) iniciarServico()
     }
 
     override fun onPause() {
