@@ -49,6 +49,15 @@
         </service>
 
         <service
+            android:name=".TurboService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="game_turbo" />
+        </service>
+
+        <service
             android:name=".TeclaService"
             android:label="Sent atalhos"
             android:exported="true"
@@ -91,6 +100,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".FundoActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ResolucaoActivity"
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|density|orientation|keyboardHidden"
@@ -106,6 +119,16 @@
             android:name=".CursorActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:exported="false" />
+
+        <activity
+            android:name=".TurboActivity"
+            android:label="Game Turbo"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".DesktopActivity"
