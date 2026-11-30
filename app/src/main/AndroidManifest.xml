@@ -104,6 +104,30 @@
             android:exported="false" />
 
         <activity
+            android:name=".InfoActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".PermissoesActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ConsoleActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".DebloatActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".AparenciaActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".SobreActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ResolucaoActivity"
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|density|orientation|keyboardHidden"
@@ -119,6 +143,16 @@
             android:name=".CursorActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:exported="false" />
+
+        <activity
+            android:name=".CentralActivity"
+            android:label="Central Sent"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".TurboActivity"
