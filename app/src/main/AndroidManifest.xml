@@ -17,6 +17,7 @@
     </queries>
 
     <application
+        android:name=".SentApp"
         android:label="Sent"
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
