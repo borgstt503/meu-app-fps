@@ -24,6 +24,12 @@
         android:allowBackup="true">
 
         <provider
+            android:name=".SentInitProvider"
+            android:authorities="${applicationId}.sentinit"
+            android:exported="false"
+            android:initOrder="100" />
+
+        <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
             android:multiprocess="false"
@@ -56,6 +62,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="game_turbo" />
+        </service>
+
+        <service
+            android:name=".MolduraService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="moldura_janelas" />
         </service>
 
         <service
