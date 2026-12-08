@@ -58,7 +58,6 @@ class MolduraService : Service() {
     private var primeiraLeitura = true
 
     private var cursorView: View? = null
-    private var outsideView: View? = null
     private var cursorLp: WindowManager.LayoutParams? = null
     private var procCursor: Process? = null
     private var ultX = -1f
@@ -66,6 +65,9 @@ class MolduraService : Service() {
 
     @Volatile
     private var rodandoCursor = false
+
+    @Volatile
+    private var eventosLidos = 0
 
     @Volatile
     private var px = 0f
@@ -151,11 +153,11 @@ class MolduraService : Service() {
 
     private fun interpretar(s: String): List<MTarefa> {
         val reg = Regex(
-            "taskId=(\\d+):\\s*([\\w.]+)/\\S*\\s+bounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]"
+            "taskId=(\\d+):\\s*([\\w.]+)(?:/\\S*)?\\s+bounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]"
         )
         val out = ArrayList<MTarefa>()
         for (ln in s.lines()) {
-            if (!ln.contains("visible=true")) continue
+            if (ln.contains("visible=false")) continue
             val m = reg.find(ln) ?: continue
             val g = m.groupValues
             val pkg = g[2]
@@ -191,10 +193,15 @@ class MolduraService : Service() {
                             primeiraLeitura = false
                             if (!s.contains("taskId=")) {
                                 Atalhos.aviso(this, "Moldura: não entendi a lista de janelas: " + s.take(90))
+                            } else if (lista.isEmpty()) {
+                                Atalhos.aviso(this, "Moldura ligada: nenhuma janela livre agora. Abra um app em janela.")
                             } else {
                                 Atalhos.aviso(this, "Moldura ligada: " + lista.size + " janela(s) livre(s)")
                             }
                         }
+                    } else if (primeiraLeitura) {
+                        primeiraLeitura = false
+                        Atalhos.aviso(this, "Moldura: ligue o Shizuku e autorize o app")
                     }
                 } catch (e: Throwable) {
                 }
@@ -213,6 +220,7 @@ class MolduraService : Service() {
     }
 
     private fun sincronizar(lista: List<MTarefa>) {
+        atualizarTela()
         val ids = lista.map { it.id }.toSet()
         for (id in barras.keys.toList()) {
             if (!ids.contains(id)) removerBarra(id)
@@ -381,18 +389,6 @@ class MolduraService : Service() {
         }
     }
 
-    private fun achaMouses(): List<String> {
-        val s = Atalhos.rodar("cat /proc/bus/input/devices")
-        val l = ArrayList<String>()
-        for (bloco in s.split("\n\n")) {
-            val h = Regex("Handlers=([^\\n]*)").find(bloco)?.groupValues?.get(1) ?: continue
-            if (!h.contains("mouse")) continue
-            val ev = Regex("event(\\d+)").find(h)?.groupValues?.get(1) ?: continue
-            l.add("/dev/input/event" + ev)
-        }
-        return l
-    }
-
     private fun abrirProcesso(cmd: String): Process? {
         return try {
             val m = Shizuku::class.java.getDeclaredMethod(
@@ -408,7 +404,6 @@ class MolduraService : Service() {
         }
     }
 
-    @Suppress("ClickableViewAccessibility")
     private fun iniciarCursor() {
         if (cursorView != null) return
         val t = dp(28)
@@ -426,66 +421,90 @@ class MolduraService : Service() {
         )
         lp.gravity = Gravity.TOP or Gravity.START
 
-        val o = View(this)
-        o.setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-                px = e.rawX
-                py = e.rawY
-            }
-            false
-        }
-        val lpo = WindowManager.LayoutParams(
-            1,
-            1,
-            overlayTipo(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        )
-        lpo.gravity = Gravity.TOP or Gravity.START
-
         px = largura / 2f
         py = altura / 2f
         ultX = -1f
         try {
             wm?.addView(v, lp)
-            wm?.addView(o, lpo)
             cursorView = v
-            outsideView = o
             cursorLp = lp
         } catch (e: Throwable) {
+            Atalhos.aviso(this, "Cursor: não consegui desenhar por cima dos apps")
             return
         }
         handler.post(loopCursor)
 
+        eventosLidos = 0
         rodandoCursor = true
-        Thread {
-            val devs = achaMouses()
-            if (devs.isEmpty()) {
-                Atalhos.aviso(this, "Cursor: nenhum mouse encontrado")
-                return@Thread
+
+        handler.postDelayed({
+            if (cursorView != null) {
+                if (eventosLidos == 0) {
+                    Atalhos.aviso(
+                        this,
+                        "Cursor: nenhum movimento do mouse chegou. O GG Mouse Pro ou o Panda pode estar segurando o mouse. Teste com eles fechados."
+                    )
+                } else {
+                    Atalhos.aviso(this, "Cursor: lendo o mouse (" + eventosLidos + " movimentos)")
+                }
             }
-            val p = abrirProcesso("getevent -l " + devs.joinToString(" "))
+        }, 4000)
+
+        Thread {
+            val p = abrirProcesso("getevent -l 2>&1")
             if (p == null) {
                 Atalhos.aviso(this, "Cursor: não consegui ler o mouse")
                 return@Thread
             }
             procCursor = p
-            Atalhos.aviso(this, "Cursor ligado. Mexa o mouse. Clique para realinhar.")
-            val esc = getSharedPreferences("cfg", Context.MODE_PRIVATE).getFloat("cursor_escala", 1f)
-            val reg = Regex("EV_REL\\s+REL_([XY])\\s+([0-9a-fA-F]{8})")
+            Atalhos.aviso(this, "Cursor ligado. Mexa o mouse. Empurre-o até o canto da tela para alinhar.")
+
+            val vel = Settings.System.getInt(contentResolver, "pointer_speed", 0)
+            val base = Math.pow(2.0, vel / 4.0)
+            val regX = Regex("EV_REL\\s+REL_X\\s+([0-9a-fA-F]{8})")
+            val regY = Regex("EV_REL\\s+REL_Y\\s+([0-9a-fA-F]{8})")
+            var ax = 0.0
+            var ay = 0.0
+            val hist = ArrayList<DoubleArray>()
             try {
                 val r = p.inputStream.bufferedReader()
                 while (rodandoCursor) {
                     val ln = r.readLine() ?: break
-                    val m = reg.find(ln) ?: continue
-                    val d = java.lang.Long.parseLong(m.groupValues[2], 16).toInt() * esc
-                    if (m.groupValues[1] == "X") {
-                        px = (px + d).coerceIn(0f, largura.toFloat())
-                    } else {
-                        py = (py + d).coerceIn(0f, altura.toFloat())
+                    val mx = regX.find(ln)
+                    if (mx != null) {
+                        ax += java.lang.Long.parseLong(mx.groupValues[1], 16).toInt().toDouble()
+                        continue
+                    }
+                    val my = regY.find(ln)
+                    if (my != null) {
+                        ay += java.lang.Long.parseLong(my.groupValues[1], 16).toInt().toDouble()
+                        continue
+                    }
+                    if (ln.contains("SYN_REPORT")) {
+                        if (ax == 0.0 && ay == 0.0) continue
+                        val agora = System.nanoTime() / 1000000.0
+                        hist.add(doubleArrayOf(agora, ax, ay))
+                        while (hist.size > 1 && agora - hist[0][0] > 100.0) hist.removeAt(0)
+                        var sx = 0.0
+                        var sy = 0.0
+                        for (h in hist) {
+                            sx += h[1]
+                            sy += h[2]
+                        }
+                        val janela = maxOf(agora - hist[0][0], 16.0) / 1000.0
+                        val rapidez = Math.hypot(sx, sy) / janela * base
+                        var fator = 1.0
+                        if (rapidez >= 3000.0) {
+                            fator = 3.0
+                        } else if (rapidez > 500.0) {
+                            fator = 1.0 + (rapidez - 500.0) / 2500.0 * 2.0
+                        }
+                        val total = base * fator
+                        px = (px + ax * total).toFloat().coerceIn(0f, largura.toFloat())
+                        py = (py + ay * total).toFloat().coerceIn(0f, altura.toFloat())
+                        ax = 0.0
+                        ay = 0.0
+                        eventosLidos++
                     }
                 }
             } catch (e: Throwable) {
@@ -516,12 +535,7 @@ class MolduraService : Service() {
             cursorView?.let { wm?.removeView(it) }
         } catch (e: Throwable) {
         }
-        try {
-            outsideView?.let { wm?.removeView(it) }
-        } catch (e: Throwable) {
-        }
         cursorView = null
-        outsideView = null
         cursorLp = null
     }
 
