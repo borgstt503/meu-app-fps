@@ -2,15 +2,16 @@ package com.meuapp.fps
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import rikka.shizuku.Shizuku
 
 class SobreActivity : Activity() {
 
@@ -28,9 +29,7 @@ class SobreActivity : Activity() {
         Pair("F9", "Painel rápido"),
         Pair("F10", "FPS"),
         Pair("F11", "Barra de apps no topo"),
-        Pair("F12", "Apagar a tela"),
-        Pair("Scroll Lock", "Auto click"),
-        Pair("+ e − (numérico)", "Volume")
+        Pair("F12", "Apagar a tela")
     )
 
     override fun attachBaseContext(newBase: Context) {
@@ -48,6 +47,15 @@ class SobreActivity : Activity() {
         return g
     }
 
+    private fun rotulo(t: String): TextView {
+        val v = TextView(this)
+        v.text = t
+        v.setTextColor(Atalhos.acento(this))
+        v.textSize = 12f
+        v.setPadding(dp(4), dp(14), 0, dp(6))
+        return v
+    }
+
     private fun cartao(): LinearLayout {
         val c = LinearLayout(this)
         c.orientation = LinearLayout.VERTICAL
@@ -62,13 +70,75 @@ class SobreActivity : Activity() {
         return c
     }
 
-    private fun rotulo(t: String): TextView {
+    private fun enviar(acao: String) {
+        try {
+            val i = Intent(this, MolduraService::class.java)
+            i.putExtra("acao", acao)
+            startForegroundService(i)
+        } catch (e: Throwable) {
+            Atalhos.aviso(this, "Não foi possível iniciar o serviço")
+        }
+    }
+
+    private fun linhaTeste(titulo: String, sub: String, chave: String, on: String, off: String): LinearLayout {
+        val l = LinearLayout(this)
+        l.orientation = LinearLayout.HORIZONTAL
+        l.gravity = Gravity.CENTER_VERTICAL
+        l.background = arred(Atalhos.cartaoTema(this), 10)
+        l.setPadding(dp(16), dp(12), dp(16), dp(12))
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        lp.bottomMargin = dp(6)
+        l.layoutParams = lp
+
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+
+        val t = TextView(this)
+        t.text = titulo
+        t.setTextColor(Color.WHITE)
+        t.textSize = 15f
+
+        val s = TextView(this)
+        s.text = sub
+        s.setTextColor(Atalhos.suaveTema(this))
+        s.textSize = 11f
+
+        col.addView(t)
+        col.addView(s)
+
         val v = TextView(this)
-        v.text = t
-        v.setTextColor(Atalhos.acento(this))
-        v.textSize = 12f
-        v.setPadding(dp(4), dp(14), 0, dp(6))
-        return v
+        v.textSize = 13f
+        v.setPadding(dp(10), 0, 0, 0)
+
+        fun pintar(ligado: Boolean) {
+            v.text = if (ligado) "Ligado" else "Desligado"
+            v.setTextColor(if (ligado) Atalhos.acento(this) else Atalhos.suaveTema(this))
+        }
+        pintar(Atalhos.getB(this, chave, false))
+
+        l.addView(col)
+        l.addView(v)
+        l.setOnClickListener {
+            val novo = !Atalhos.getB(this, chave, false)
+            if (novo) {
+                if (!Settings.canDrawOverlays(this)) {
+                    Atalhos.aviso(this, "Ative 'Exibir sobre outros apps' para o Sent")
+                    return@setOnClickListener
+                }
+                if (!Atalhos.shizukuOk()) {
+                    Atalhos.aviso(this, "Ligue o Shizuku e autorize o app")
+                    return@setOnClickListener
+                }
+            }
+            enviar(if (novo) on else off)
+            Atalhos.setB(this, chave, novo)
+            pintar(novo)
+        }
+        return l
     }
 
     private fun par(k: String, v: String): LinearLayout {
@@ -121,7 +191,7 @@ class SobreActivity : Activity() {
         voltar.setOnClickListener { finish() }
 
         val titulo = TextView(this)
-        titulo.text = "Sobre"
+        titulo.text = "Sobre e testes"
         titulo.setTextColor(Color.WHITE)
         titulo.textSize = 22f
 
@@ -129,49 +199,33 @@ class SobreActivity : Activity() {
         topo.addView(titulo)
         col.addView(topo)
 
-        val pi = try {
-            packageManager.getPackageInfo(packageName, 0)
-        } catch (e: Throwable) {
-            null
-        }
-        val versao = pi?.versionName ?: "1.0"
-        val shizuku = try {
-            if (Shizuku.pingBinder()) "versão " + Shizuku.getVersion() else "desligado"
-        } catch (e: Throwable) {
-            "indisponível"
-        }
+        col.addView(rotulo("TESTES (precisam do Shizuku e de 'Exibir sobre outros apps')"))
+        col.addView(
+            linhaTeste(
+                "Moldura nas janelas",
+                "Barra com –, ▢ e ✕ por cima da barra do Android",
+                "moldura_on", "moldura_on", "moldura_off"
+            )
+        )
+        col.addView(
+            linhaTeste(
+                "Cursor por cima dos apps",
+                "Desenha o seu cursor sobre tudo (aparecem 2 cursores)",
+                "cursor_on", "cursor_on", "cursor_off"
+            )
+        )
 
+        col.addView(rotulo("APP"))
         val c1 = cartao()
-        val nome = TextView(this)
-        nome.text = "Sent"
-        nome.setTextColor(Color.WHITE)
-        nome.textSize = 26f
-        c1.addView(nome)
-        c1.addView(par("Versão", versao))
-        c1.addView(par("Pacote", packageName))
         c1.addView(par("Aparelho", Build.MODEL))
-        c1.addView(par("Android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"))
-        c1.addView(par("Shizuku", shizuku))
+        c1.addView(par("Android", Build.VERSION.RELEASE))
+        c1.addView(par("Pacote", packageName))
         col.addView(c1)
 
         col.addView(rotulo("TECLAS DE ATALHO"))
         val c2 = cartao()
         for (p in teclas) c2.addView(par(p.first, p.second))
         col.addView(c2)
-
-        col.addView(rotulo("DICAS"))
-        val c3 = cartao()
-        val dicas = TextView(this)
-        dicas.text = "• Para usar as teclas e as barras, ative o serviço Sent atalhos em Acessibilidade.\n" +
-            "• Para abrir apps em janela e usar o Turbo, deixe o Shizuku ligado.\n" +
-            "• Se as teclas F1 a F12 não chegarem no jogo, leve o mouse à borda de baixo da tela " +
-            "ou clique na alça para abrir a barra de tarefas.\n" +
-            "• A Central Sent reúne todas as telas do app."
-        dicas.setTextColor(Color.WHITE)
-        dicas.textSize = 12f
-        dicas.setLineSpacing(0f, 1.3f)
-        c3.addView(dicas)
-        col.addView(c3)
 
         setContentView(scroll)
         Atalhos.aplicarFonte(col, tf)
