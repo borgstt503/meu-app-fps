@@ -54,6 +54,7 @@ class TeclaService : AccessibilityService() {
     private var alca: View? = null
     private var ultimoF5 = 0L
     private var ultBorda = 0L
+    private var emSent = false
     private val handler = Handler(Looper.getMainLooper())
 
     private val ocultarRun = Runnable {
@@ -61,6 +62,13 @@ class TeclaService : AccessibilityService() {
             esconderTaskbar()
         } else {
             agendarOcultar()
+        }
+    }
+
+    private val vigiaRun = object : Runnable {
+        override fun run() {
+            vigiar()
+            handler.postDelayed(this, 1500)
         }
     }
 
@@ -96,18 +104,31 @@ class TeclaService : AccessibilityService() {
         super.onServiceConnected()
         instancia = this
         atualizarBorda()
+        handler.removeCallbacks(vigiaRun)
+        handler.post(vigiaRun)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() {}
 
+    private fun vigiar() {
+        val p = appNaFrente() ?: return
+        val atual = p == packageName
+        if (atual != emSent) {
+            emSent = atual
+            if (atual) esconderTaskbar()
+            atualizarBorda()
+        }
+    }
+
     private fun agendarOcultar() {
         handler.removeCallbacks(ocultarRun)
-        handler.postDelayed(ocultarRun, 15000)
+        handler.postDelayed(ocultarRun, 8000)
     }
 
     private fun mostrarPorBorda() {
+        if (emSent) return
         val agora = System.currentTimeMillis()
         if (agora - ultBorda < 900) return
         ultBorda = agora
@@ -129,27 +150,17 @@ class TeclaService : AccessibilityService() {
 
     fun atualizarBorda() {
         removerBorda()
+        if (emSent) return
         if (wm == null) wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
         if (Atalhos.getB(this, "borda", true)) {
             val f = View(this)
-            f.setOnHoverListener { _, e ->
-                if (e.actionMasked == MotionEvent.ACTION_HOVER_ENTER ||
-                    e.actionMasked == MotionEvent.ACTION_HOVER_MOVE
-                ) {
-                    mostrarPorBorda()
-                }
-                false
-            }
             var iniY = 0f
             f.setOnTouchListener { _, e ->
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> iniY = e.rawY
                     MotionEvent.ACTION_MOVE -> {
                         if (iniY - e.rawY > dp(20)) mostrarPorBorda()
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (Math.abs(iniY - e.rawY) < dp(6)) mostrarPorBorda()
                     }
                 }
                 true
@@ -176,7 +187,7 @@ class TeclaService : AccessibilityService() {
             area.gravity = Gravity.CENTER
             val fio = View(this)
             val g = GradientDrawable()
-            g.setColor(Color.argb(0x66, 255, 255, 255))
+            g.setColor(Color.argb(0x55, 255, 255, 255))
             g.cornerRadius = dp(2).toFloat()
             fio.background = g
             fio.layoutParams = LinearLayout.LayoutParams(dp(34), dp(3))
@@ -512,7 +523,7 @@ class TeclaService : AccessibilityService() {
         try {
             startForegroundService(Intent(this, OverlayService::class.java))
         } catch (e: Throwable) {
-            Atalhos.aviso(this, "Não foi possível ligar o overlay")
+            Atalhos.aviso(this, "Não foi possível ligar o FPS")
         }
     }
 
@@ -796,7 +807,7 @@ class TeclaService : AccessibilityService() {
     private fun botaoApps(): LinearLayout {
         val caixa = LinearLayout(this)
         caixa.gravity = Gravity.CENTER
-        val lpCaixa = LinearLayout.LayoutParams(dp(38), dp(38))
+        val lpCaixa = LinearLayout.LayoutParams(dp(34), dp(34))
         lpCaixa.setMargins(dp(2), 0, dp(4), 0)
         caixa.layoutParams = lpCaixa
 
@@ -827,7 +838,7 @@ class TeclaService : AccessibilityService() {
         v.setTextColor(Color.WHITE)
         v.textSize = 16f
         v.gravity = Gravity.CENTER
-        v.setPadding(dp(12), 0, dp(12), 0)
+        v.setPadding(dp(10), 0, dp(10), 0)
         v.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.MATCH_PARENT
@@ -838,8 +849,8 @@ class TeclaService : AccessibilityService() {
 
     private fun separador(): View {
         val s = View(this)
-        s.setBackgroundColor(Color.argb(0x40, 255, 255, 255))
-        val lp = LinearLayout.LayoutParams(dp(1), dp(22))
+        s.setBackgroundColor(Color.argb(0x30, 255, 255, 255))
+        val lp = LinearLayout.LayoutParams(dp(1), dp(18))
         lp.setMargins(dp(6), 0, dp(6), 0)
         s.layoutParams = lp
         return s
@@ -848,8 +859,8 @@ class TeclaService : AccessibilityService() {
     private fun iconeTaskbar(p: String): ImageView {
         val img = ImageView(this)
         img.setImageDrawable(iconeDe(p))
-        img.setPadding(dp(3), dp(3), dp(3), dp(3))
-        val lp = LinearLayout.LayoutParams(dp(34), dp(34))
+        img.setPadding(dp(2), dp(2), dp(2), dp(2))
+        val lp = LinearLayout.LayoutParams(dp(32), dp(32))
         lp.setMargins(dp(3), 0, dp(3), 0)
         img.layoutParams = lp
         img.setOnClickListener {
@@ -864,47 +875,9 @@ class TeclaService : AccessibilityService() {
         return img
     }
 
-    private fun bandejaView(): LinearLayout {
-        val c = LinearLayout(this)
-        c.orientation = LinearLayout.HORIZONTAL
-        c.gravity = Gravity.CENTER_VERTICAL
-        c.setPadding(dp(8), 0, dp(4), 0)
-
-        val bat = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val nivel = bat?.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) ?: 0
-        val t = TextView(this)
-        t.text = nivel.toString() + "%"
-        t.setTextColor(claro())
-        t.textSize = 11f
-        t.setPadding(0, 0, dp(10), 0)
-
-        val relogio = LinearLayout(this)
-        relogio.orientation = LinearLayout.VERTICAL
-        relogio.gravity = Gravity.END
-
-        val hora = TextClock(this)
-        hora.format24Hour = "HH:mm"
-        hora.format12Hour = "HH:mm"
-        hora.setTextColor(Color.WHITE)
-        hora.textSize = 11f
-        hora.gravity = Gravity.END
-
-        val data = TextClock(this)
-        data.format24Hour = "dd/MM/yyyy"
-        data.format12Hour = "dd/MM/yyyy"
-        data.setTextColor(Atalhos.suaveTema(this))
-        data.textSize = 9f
-        data.gravity = Gravity.END
-
-        relogio.addView(hora)
-        relogio.addView(data)
-        c.addView(t)
-        c.addView(relogio)
-        c.setOnClickListener {
-            esconderTaskbar()
-            alternarPainel()
-        }
-        return c
+    private fun nivelBateria(): Int {
+        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        return b?.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) ?: 0
     }
 
     private fun itemFerramenta(t: String, acao: () -> Unit): TextView {
@@ -925,10 +898,36 @@ class TeclaService : AccessibilityService() {
             esconderFerramentas()
             return
         }
+        esconderIniciar()
         if (wm == null) wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
+
+        val cab = LinearLayout(this)
+        cab.orientation = LinearLayout.HORIZONTAL
+        cab.gravity = Gravity.CENTER_VERTICAL
+        cab.setPadding(dp(16), dp(6), dp(16), dp(8))
+        val hora = TextClock(this)
+        hora.format24Hour = "HH:mm  dd/MM"
+        hora.format12Hour = "HH:mm  dd/MM"
+        hora.setTextColor(Color.WHITE)
+        hora.textSize = 13f
+        hora.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val bat = TextView(this)
+        bat.text = nivelBateria().toString() + "%"
+        bat.setTextColor(Atalhos.suaveTema(this))
+        bat.textSize = 13f
+        cab.addView(hora)
+        cab.addView(bat)
+        col.addView(cab)
+
+        col.addView(itemFerramenta("Recentes") { recentes() })
+        col.addView(itemFerramenta("Início") { irParaInicio() })
+        col.addView(itemFerramenta("Voltar") {
+            esconderTaskbar()
+            performGlobalAction(GLOBAL_ACTION_BACK)
+        })
         col.addView(itemFerramenta("Painel rápido") {
             esconderTaskbar()
             alternarPainel()
@@ -937,7 +936,7 @@ class TeclaService : AccessibilityService() {
             esconderTaskbar()
             alternarControle()
         })
-        col.addView(itemFerramenta("FPS e hora (F10)") {
+        col.addView(itemFerramenta("FPS (F10)") {
             esconderTaskbar()
             alternarOverlayFps()
         })
@@ -969,7 +968,7 @@ class TeclaService : AccessibilityService() {
 
         val sc = ScrollView(this)
         sc.addView(col)
-        val altura = minOf(dp(330), (resources.displayMetrics.heightPixels * 0.62).toInt())
+        val altura = minOf(dp(380), (resources.displayMetrics.heightPixels * 0.66).toInt())
         sc.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, altura
         )
@@ -978,7 +977,7 @@ class TeclaService : AccessibilityService() {
         caixa.orientation = LinearLayout.VERTICAL
         val fundo = GradientDrawable()
         fundo.setColor(fundoT(0xF2))
-        fundo.cornerRadius = dp(12).toFloat()
+        fundo.cornerRadius = dp(14).toFloat()
         fundo.setStroke(dp(1), bordaT())
         caixa.background = fundo
         caixa.setPadding(0, dp(6), 0, dp(6))
@@ -992,9 +991,8 @@ class TeclaService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         )
-        params.gravity = Gravity.BOTTOM or Gravity.END
-        params.y = dp(50)
-        params.x = dp(8)
+        params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        params.y = dp(70)
 
         wm?.addView(caixa, params)
         ferramentas = caixa
@@ -1089,9 +1087,8 @@ class TeclaService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         )
-        params.gravity = Gravity.BOTTOM or Gravity.START
-        params.y = dp(50)
-        params.x = dp(8)
+        params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        params.y = dp(70)
 
         wm?.addView(caixa, params)
         iniciar = caixa
@@ -1103,11 +1100,12 @@ class TeclaService : AccessibilityService() {
             esconderTaskbar()
             return
         }
+        if (emSent) return
         if (wm == null) wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val fundo = GradientDrawable()
-        fundo.setColor(fundoT(0xF2))
-        fundo.setStroke(dp(1), bordaT())
+        fundo.setColor(fundoT(0xD8))
+        fundo.cornerRadius = dp(22).toFloat()
 
         val linha = LinearLayout(this)
         linha.orientation = LinearLayout.HORIZONTAL
@@ -1116,23 +1114,14 @@ class TeclaService : AccessibilityService() {
         linha.setPadding(dp(8), 0, dp(8), 0)
 
         linha.addView(botaoApps())
-        linha.addView(navTexto("|||") { recentes() })
-        linha.addView(navTexto("○") { irParaInicio() })
-        linha.addView(navTexto("‹") { performGlobalAction(GLOBAL_ACTION_BACK) })
-        linha.addView(separador())
         for (p in listaFixados()) {
             linha.addView(iconeTaskbar(p))
         }
-
-        val espaco = View(this)
-        espaco.layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-        linha.addView(espaco)
-
+        linha.addView(separador())
         linha.addView(navTexto("⋯") { alternarFerramentas() })
-        linha.addView(bandejaView())
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             dp(44),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -1140,7 +1129,8 @@ class TeclaService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         )
-        params.gravity = Gravity.BOTTOM
+        params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        params.y = dp(16)
 
         linha.setOnTouchListener { _, e ->
             if (e.action == MotionEvent.ACTION_OUTSIDE) {
@@ -1247,6 +1237,7 @@ class TeclaService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        handler.removeCallbacks(vigiaRun)
         removerBorda()
         esconder()
         esconderTaskbar()
@@ -1257,6 +1248,7 @@ class TeclaService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(vigiaRun)
         instancia = null
         super.onDestroy()
     }
