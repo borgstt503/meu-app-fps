@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -34,10 +35,10 @@ private class MBarra(
     var arrastando: Boolean
 )
 
-private class CursorOverlayView(c: Context) : View(c) {
+private class CursorOverlayView(c: Context, val bmp: Bitmap) : View(c) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        Atalhos.desenharCursor(canvas, Atalhos.indiceCursor(context), width.toFloat())
+        canvas.drawBitmap(bmp, 0f, 0f, null)
     }
 }
 
@@ -47,6 +48,7 @@ class MolduraService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val barras = HashMap<Int, MBarra>()
     private val anteriores = HashMap<Int, IntArray>()
+    private val bordas = ArrayList<View>()
     private var homePkg: String? = null
     private var largura = 0
     private var altura = 0
@@ -62,6 +64,8 @@ class MolduraService : Service() {
     private var procCursor: Process? = null
     private var ultX = -1f
     private var ultY = -1f
+    private var hotX = 0f
+    private var hotY = 0f
 
     @Volatile
     private var rodandoCursor = false
@@ -149,6 +153,11 @@ class MolduraService : Service() {
 
     private fun overlayTipo(): Int {
         return WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    }
+
+    private fun alinhar(x: Float?, y: Float?) {
+        if (x != null) px = x.coerceIn(0f, (largura - 1).toFloat())
+        if (y != null) py = y.coerceIn(0f, (altura - 1).toFloat())
     }
 
     private fun interpretar(s: String): List<MTarefa> {
@@ -316,6 +325,10 @@ class MolduraService : Service() {
         v.gravity = Gravity.CENTER_VERTICAL
         v.background = fundo
         v.setPadding(dp(12), 0, dp(2), 0)
+        v.setOnHoverListener { _, e ->
+            if (cursorView != null) alinhar(e.rawX, e.rawY)
+            false
+        }
 
         val lp = WindowManager.LayoutParams(
             t.r - t.l,
@@ -404,14 +417,64 @@ class MolduraService : Service() {
         }
     }
 
+    private fun criarBorda(w: Int, h: Int, gravidade: Int, aoHover: (MotionEvent) -> Unit) {
+        val v = View(this)
+        v.setOnHoverListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_HOVER_ENTER ||
+                e.actionMasked == MotionEvent.ACTION_HOVER_MOVE
+            ) {
+                aoHover(e)
+            }
+            false
+        }
+        val lp = WindowManager.LayoutParams(
+            w,
+            h,
+            overlayTipo(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = gravidade
+        try {
+            wm?.addView(v, lp)
+            bordas.add(v)
+        } catch (e: Throwable) {
+        }
+    }
+
+    private fun criarBordas() {
+        val g = dp(2)
+        criarBorda(g, altura, Gravity.TOP or Gravity.START) { e -> alinhar(0f, e.rawY) }
+        criarBorda(g, altura, Gravity.TOP or Gravity.END) { e -> alinhar((largura - 1).toFloat(), e.rawY) }
+        criarBorda(largura, g, Gravity.TOP or Gravity.START) { e -> alinhar(e.rawX, 0f) }
+        criarBorda(largura, g, Gravity.BOTTOM or Gravity.START) { e -> alinhar(e.rawX, (altura - 1).toFloat()) }
+    }
+
+    private fun removerBordas() {
+        for (v in bordas) {
+            try {
+                wm?.removeView(v)
+            } catch (e: Throwable) {
+            }
+        }
+        bordas.clear()
+    }
+
     private fun iniciarCursor() {
         if (cursorView != null) return
-        val t = dp(28)
 
-        val v = CursorOverlayView(this)
+        val bmp = Aparencia.previa(this)
+        val h = Atalhos.hotspot(Atalhos.indiceCursor(this), bmp.width.toFloat())
+        hotX = h.first
+        hotY = h.second
+
+        val v = CursorOverlayView(this, bmp)
         val lp = WindowManager.LayoutParams(
-            t,
-            t,
+            bmp.width,
+            bmp.height,
             overlayTipo(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -425,6 +488,7 @@ class MolduraService : Service() {
         py = altura / 2f
         ultX = -1f
         try {
+            criarBordas()
             wm?.addView(v, lp)
             cursorView = v
             cursorLp = lp
@@ -451,25 +515,32 @@ class MolduraService : Service() {
         }, 4000)
 
         Thread {
-            val p = abrirProcesso("getevent -l 2>&1")
+            val p = abrirProcesso("getevent -lt 2>&1")
             if (p == null) {
                 Atalhos.aviso(this, "Cursor: não consegui ler o mouse")
                 return@Thread
             }
             procCursor = p
-            Atalhos.aviso(this, "Cursor ligado. Mexa o mouse. Empurre-o até o canto da tela para alinhar.")
+            Atalhos.aviso(this, "Cursor ligado. Encoste o mouse em uma borda da tela para alinhar.")
 
             val vel = Settings.System.getInt(contentResolver, "pointer_speed", 0)
             val base = Math.pow(2.0, vel / 4.0)
+            val regT = Regex("\\[\\s*(\\d+\\.\\d+)\\]")
             val regX = Regex("EV_REL\\s+REL_X\\s+([0-9a-fA-F]{8})")
             val regY = Regex("EV_REL\\s+REL_Y\\s+([0-9a-fA-F]{8})")
             var ax = 0.0
             var ay = 0.0
+            var rawX = 0.0
+            var rawY = 0.0
+            var tAtual = 0.0
+            var ultT = 0.0
             val hist = ArrayList<DoubleArray>()
             try {
                 val r = p.inputStream.bufferedReader()
                 while (rodandoCursor) {
                     val ln = r.readLine() ?: break
+                    val mt = regT.find(ln)
+                    if (mt != null) tAtual = mt.groupValues[1].toDouble() * 1000.0
                     val mx = regX.find(ln)
                     if (mx != null) {
                         ax += java.lang.Long.parseLong(mx.groupValues[1], 16).toInt().toDouble()
@@ -482,26 +553,30 @@ class MolduraService : Service() {
                     }
                     if (ln.contains("SYN_REPORT")) {
                         if (ax == 0.0 && ay == 0.0) continue
-                        val agora = System.nanoTime() / 1000000.0
-                        hist.add(doubleArrayOf(agora, ax, ay))
-                        while (hist.size > 1 && agora - hist[0][0] > 100.0) hist.removeAt(0)
-                        var sx = 0.0
-                        var sy = 0.0
-                        for (h in hist) {
-                            sx += h[1]
-                            sy += h[2]
-                        }
-                        val janela = maxOf(agora - hist[0][0], 16.0) / 1000.0
-                        val rapidez = Math.hypot(sx, sy) / janela * base
+                        val t = if (tAtual > 0.0) tAtual else System.nanoTime() / 1000000.0
+                        if (t - ultT > 100.0) hist.clear()
+                        ultT = t
+                        rawX += ax
+                        rawY += ay
+                        hist.add(doubleArrayOf(t, rawX, rawY))
+                        while (hist.size > 2 && t - hist[0][0] > 100.0) hist.removeAt(0)
                         var fator = 1.0
-                        if (rapidez >= 3000.0) {
-                            fator = 3.0
-                        } else if (rapidez > 500.0) {
-                            fator = 1.0 + (rapidez - 500.0) / 2500.0 * 2.0
+                        if (hist.size >= 2) {
+                            val dt = (t - hist[0][0]) / 1000.0
+                            if (dt > 0.0) {
+                                val vx = (rawX - hist[0][1]) / dt
+                                val vy = (rawY - hist[0][2]) / dt
+                                val rapidez = Math.hypot(vx, vy) * base
+                                if (rapidez >= 3000.0) {
+                                    fator = 3.0
+                                } else if (rapidez > 500.0) {
+                                    fator = 1.0 + (rapidez - 500.0) / 2500.0 * 2.0
+                                }
+                            }
                         }
                         val total = base * fator
-                        px = (px + ax * total).toFloat().coerceIn(0f, largura.toFloat())
-                        py = (py + ay * total).toFloat().coerceIn(0f, altura.toFloat())
+                        px = (px + ax * total).toFloat().coerceIn(0f, (largura - 1).toFloat())
+                        py = (py + ay * total).toFloat().coerceIn(0f, (altura - 1).toFloat())
                         ax = 0.0
                         ay = 0.0
                         eventosLidos++
@@ -514,9 +589,8 @@ class MolduraService : Service() {
 
     private fun posicionar() {
         val lp = cursorLp ?: return
-        val h = Atalhos.hotspot(Atalhos.indiceCursor(this), dp(28).toFloat())
-        lp.x = (px - h.first).toInt()
-        lp.y = (py - h.second).toInt()
+        lp.x = (px - hotX).toInt()
+        lp.y = (py - hotY).toInt()
         try {
             wm?.updateViewLayout(cursorView, lp)
         } catch (e: Throwable) {
@@ -531,6 +605,7 @@ class MolduraService : Service() {
         }
         procCursor = null
         handler.removeCallbacks(loopCursor)
+        removerBordas()
         try {
             cursorView?.let { wm?.removeView(it) }
         } catch (e: Throwable) {
