@@ -13,6 +13,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
@@ -32,7 +33,9 @@ private class MBarra(
     val view: LinearLayout,
     val lp: WindowManager.LayoutParams,
     var tarefa: MTarefa,
-    var arrastando: Boolean
+    var arrastando: Boolean,
+    var ultMov: Long,
+    var ignoraAte: Long
 )
 
 private class CursorOverlayView(c: Context, val bmp: Bitmap) : View(c) {
@@ -48,10 +51,15 @@ class MolduraService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val barras = HashMap<Int, MBarra>()
     private val anteriores = HashMap<Int, IntArray>()
+    private val conhecidas = HashSet<Int>()
     private val bordas = ArrayList<View>()
     private var homePkg: String? = null
     private var largura = 0
     private var altura = 0
+
+    private val workerThread = HandlerThread("moldura-cmd")
+    private var worker: Handler? = null
+    private val pend = HashMap<Int, IntArray>()
 
     @Volatile
     private var moldAtiva = false
@@ -72,6 +80,15 @@ class MolduraService : Service() {
 
     @Volatile
     private var eventosLidos = 0
+
+    @Volatile
+    private var ultMovCursor = 0L
+
+    @Volatile
+    private var movidoDesdeSync = false
+
+    @Volatile
+    private var ultimaSaidaSF = ""
 
     @Volatile
     private var px = 0f
@@ -97,6 +114,12 @@ class MolduraService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        workerThread.start()
+        worker = Handler(workerThread.looper)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         iniciarNotificacao()
@@ -160,6 +183,18 @@ class MolduraService : Service() {
         if (y != null) py = y.coerceIn(0f, (altura - 1).toFloat())
     }
 
+    private fun solicitarResize(id: Int, l: Int, t: Int, r: Int, b: Int) {
+        synchronized(pend) { pend[id] = intArrayOf(l, t, r, b) }
+        worker?.post {
+            val p = synchronized(pend) { pend.remove(id) }
+            if (p != null) {
+                Atalhos.rodar(
+                    "am task resize " + id + " " + p[0] + " " + p[1] + " " + p[2] + " " + p[3] + " 2>&1"
+                )
+            }
+        }
+    }
+
     private fun interpretar(s: String): List<MTarefa> {
         val reg = Regex(
             "taskId=(\\d+):\\s*([\\w.]+)(?:/\\S*)?\\s+bounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]"
@@ -169,6 +204,7 @@ class MolduraService : Service() {
             if (ln.contains("visible=false")) continue
             val m = reg.find(ln) ?: continue
             val g = m.groupValues
+            val id = g[1].toInt()
             val pkg = g[2]
             if (pkg == packageName || pkg == "com.android.systemui" || pkg == homePkg) continue
             val l = g[3].toInt()
@@ -177,9 +213,10 @@ class MolduraService : Service() {
             val b = g[6].toInt()
             val w = r - l
             val h = b - t
-            if (w >= largura * 0.95 && h >= altura * 0.9) continue
+            val grande = w >= largura * 0.95 && h >= altura * 0.9
+            if (grande && !conhecidas.contains(id)) continue
             if (w < dp(100) || h < dp(60)) continue
-            out.add(MTarefa(g[1].toInt(), pkg, l, t, r, b))
+            out.add(MTarefa(id, pkg, l, t, r, b))
         }
         return out
     }
@@ -230,13 +267,21 @@ class MolduraService : Service() {
 
     private fun sincronizar(lista: List<MTarefa>) {
         atualizarTela()
+        val agora = System.currentTimeMillis()
         val ids = lista.map { it.id }.toSet()
         for (id in barras.keys.toList()) {
             if (!ids.contains(id)) removerBarra(id)
         }
+        if (conhecidas.size > 200) conhecidas.clear()
         for (t in lista) {
             val b = barras[t.id]
-            if (b == null) criarBarra(t) else if (!b.arrastando) atualizarBarra(b, t)
+            if (b == null) {
+                conhecidas.add(t.id)
+                criarBarra(t)
+            } else {
+                if (b.arrastando && agora - b.ultMov > 3000) b.arrastando = false
+                if (!b.arrastando && agora >= b.ignoraAte) atualizarBarra(b, t)
+            }
         }
     }
 
@@ -264,33 +309,48 @@ class MolduraService : Service() {
         }
     }
 
-    private fun redimensionar(id: Int, l: Int, t: Int, r: Int, b: Int) {
-        Thread {
-            Atalhos.rodar("am task resize " + id + " " + l + " " + t + " " + r + " " + b + " 2>&1")
-        }.start()
+    private fun moverBarra(b: MBarra, l: Int, t: Int, w: Int) {
+        b.lp.x = l
+        b.lp.y = maxOf(0, t)
+        b.lp.width = w
+        try {
+            wm?.updateViewLayout(b.view, b.lp)
+        } catch (e: Throwable) {
+        }
+        b.ignoraAte = System.currentTimeMillis() + 2500
+    }
+
+    private fun alturaTarefa(b: MBarra): Int {
+        return b.tarefa.b - b.tarefa.t
     }
 
     private fun maximizar(b: MBarra) {
-        val t = b.tarefa
-        val ant = anteriores[t.id]
+        val id = b.tarefa.id
+        val ant = anteriores[id]
         if (ant == null) {
-            anteriores[t.id] = intArrayOf(t.l, t.t, t.r, t.b)
-            redimensionar(t.id, 0, 0, largura, altura)
+            anteriores[id] = intArrayOf(b.lp.x, b.lp.y, b.lp.x + b.lp.width, b.lp.y + alturaTarefa(b))
+            solicitarResize(id, 0, 0, largura, altura)
+            moverBarra(b, 0, 0, largura)
         } else {
-            anteriores.remove(t.id)
-            redimensionar(t.id, ant[0], ant[1], ant[2], ant[3])
+            anteriores.remove(id)
+            solicitarResize(id, ant[0], ant[1], ant[2], ant[3])
+            moverBarra(b, ant[0], ant[1], ant[2] - ant[0])
         }
     }
 
     private fun minimizar(b: MBarra) {
-        val t = b.tarefa
-        val ant = anteriores[t.id]
+        val id = b.tarefa.id
+        val ant = anteriores[id]
         if (ant == null) {
-            anteriores[t.id] = intArrayOf(t.l, t.t, t.r, t.b)
-            redimensionar(t.id, largura - dp(320), altura - dp(240), largura - dp(10), altura - dp(10))
+            anteriores[id] = intArrayOf(b.lp.x, b.lp.y, b.lp.x + b.lp.width, b.lp.y + alturaTarefa(b))
+            val l = largura - dp(320)
+            val tp = altura - dp(240)
+            solicitarResize(id, l, tp, largura - dp(10), altura - dp(10))
+            moverBarra(b, l, tp, dp(310))
         } else {
-            anteriores.remove(t.id)
-            redimensionar(t.id, ant[0], ant[1], ant[2], ant[3])
+            anteriores.remove(id)
+            solicitarResize(id, ant[0], ant[1], ant[2], ant[3])
+            moverBarra(b, ant[0], ant[1], ant[2] - ant[0])
         }
     }
 
@@ -343,7 +403,7 @@ class MolduraService : Service() {
         lp.x = t.l
         lp.y = maxOf(0, t.t)
 
-        val b = MBarra(t.id, v, lp, t, false)
+        val b = MBarra(t.id, v, lp, t, false, 0L, 0L)
 
         val titulo = TextView(this)
         titulo.text = Atalhos.nomeDe(this, t.pkg)
@@ -366,12 +426,24 @@ class MolduraService : Service() {
         }
     }
 
+    private fun enviarPosicao(b: MBarra) {
+        solicitarResize(
+            b.tarefa.id,
+            b.lp.x,
+            b.lp.y,
+            b.lp.x + b.lp.width,
+            b.lp.y + alturaTarefa(b)
+        )
+    }
+
     private fun arrastar(alvo: View, b: MBarra) {
         var sx = 0
         var sy = 0
         var dx = 0f
         var dy = 0f
+        var ultEnvio = 0L
         alvo.setOnTouchListener { _, e ->
+            val agora = System.currentTimeMillis()
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     sx = b.lp.x
@@ -379,23 +451,25 @@ class MolduraService : Service() {
                     dx = e.rawX
                     dy = e.rawY
                     b.arrastando = true
+                    b.ultMov = agora
                 }
                 MotionEvent.ACTION_MOVE -> {
                     b.lp.x = sx + (e.rawX - dx).toInt()
-                    b.lp.y = sy + (e.rawY - dy).toInt()
+                    b.lp.y = maxOf(0, sy + (e.rawY - dy).toInt())
+                    b.ultMov = agora
                     try {
                         wm?.updateViewLayout(b.view, b.lp)
                     } catch (x: Throwable) {
                     }
+                    if (agora - ultEnvio > 120) {
+                        ultEnvio = agora
+                        enviarPosicao(b)
+                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     b.arrastando = false
-                    val t = b.tarefa
-                    val w = t.r - t.l
-                    val h = t.b - t.t
-                    val nl = b.lp.x
-                    val nt = b.lp.y
-                    redimensionar(t.id, nl, nt, nl + w, nt + h)
+                    b.ignoraAte = agora + 2500
+                    enviarPosicao(b)
                 }
             }
             true
@@ -463,6 +537,25 @@ class MolduraService : Service() {
         bordas.clear()
     }
 
+    private fun lerPonteiroSF(): FloatArray? {
+        val s = Atalhos.rodar("dumpsys SurfaceFlinger 2>/dev/null | grep -A24 'Sprite'")
+        ultimaSaidaSF = s
+        val reg = Regex(
+            "pos=\\(\\s*(-?[0-9.]+),\\s*(-?[0-9.]+)\\).*?size=\\(\\s*([0-9.]+),\\s*([0-9.]+)\\)"
+        )
+        for (ln in s.lines()) {
+            val m = reg.find(ln) ?: continue
+            val x = m.groupValues[1].toFloatOrNull() ?: continue
+            val y = m.groupValues[2].toFloatOrNull() ?: continue
+            val w = m.groupValues[3].toFloatOrNull() ?: continue
+            val h = m.groupValues[4].toFloatOrNull() ?: continue
+            if (w in 12f..400f && h in 12f..400f) {
+                return floatArrayOf(x + w * 0.12f, y + h * 0.08f)
+            }
+        }
+        return null
+    }
+
     private fun iniciarCursor() {
         if (cursorView != null) return
 
@@ -499,6 +592,7 @@ class MolduraService : Service() {
         handler.post(loopCursor)
 
         eventosLidos = 0
+        movidoDesdeSync = false
         rodandoCursor = true
 
         handler.postDelayed({
@@ -508,11 +602,40 @@ class MolduraService : Service() {
                         this,
                         "Cursor: nenhum movimento do mouse chegou. O GG Mouse Pro ou o Panda pode estar segurando o mouse. Teste com eles fechados."
                     )
-                } else {
-                    Atalhos.aviso(this, "Cursor: lendo o mouse (" + eventosLidos + " movimentos)")
                 }
             }
         }, 4000)
+
+        Thread {
+            var falhas = 0
+            var deuCerto = false
+            while (rodandoCursor) {
+                try {
+                    Thread.sleep(250)
+                } catch (e: Throwable) {
+                }
+                if (!movidoDesdeSync) continue
+                if (System.currentTimeMillis() - ultMovCursor < 250) continue
+                movidoDesdeSync = false
+                if (!Atalhos.shizukuOk()) continue
+                val pos = lerPonteiroSF()
+                if (pos != null) {
+                    alinhar(pos[0], pos[1])
+                    if (!deuCerto) {
+                        deuCerto = true
+                        Atalhos.aviso(this, "Cursor: alinhado pela posição real do sistema")
+                    }
+                } else {
+                    falhas++
+                    if (falhas == 3) {
+                        Atalhos.aviso(
+                            this,
+                            "Cursor: não achei a posição do cursor no sistema. Saída: " + ultimaSaidaSF.take(110)
+                        )
+                    }
+                }
+            }
+        }.start()
 
         Thread {
             val p = abrirProcesso("getevent -lt 2>&1")
@@ -521,7 +644,6 @@ class MolduraService : Service() {
                 return@Thread
             }
             procCursor = p
-            Atalhos.aviso(this, "Cursor ligado. Encoste o mouse em uma borda da tela para alinhar.")
 
             val vel = Settings.System.getInt(contentResolver, "pointer_speed", 0)
             val base = Math.pow(2.0, vel / 4.0)
@@ -580,6 +702,8 @@ class MolduraService : Service() {
                         ax = 0.0
                         ay = 0.0
                         eventosLidos++
+                        ultMovCursor = System.currentTimeMillis()
+                        movidoDesdeSync = true
                     }
                 }
             } catch (e: Throwable) {
@@ -617,6 +741,10 @@ class MolduraService : Service() {
     override fun onDestroy() {
         pararMoldura()
         pararCursor()
+        try {
+            workerThread.quitSafely()
+        } catch (e: Throwable) {
+        }
         super.onDestroy()
     }
 }
