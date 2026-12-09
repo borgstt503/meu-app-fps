@@ -1,19 +1,25 @@
 package com.meuapp.fps
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
+import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 
 object SentExtra {
 
     private var iniciado = false
+    private var avisouManifesto = false
+    private var avisouOverlay = false
 
     private val escutador = SharedPreferences.OnSharedPreferenceChangeListener { sp, chave ->
         if (chave == "escala") {
@@ -26,6 +32,57 @@ object SentExtra {
             if (v >= 0 && sp.getInt("escala", -1) != v) {
                 sp.edit().putInt("escala", v).apply()
             }
+        }
+    }
+
+    private fun servicoRodando(c: Context): Boolean {
+        return try {
+            val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            @Suppress("DEPRECATION")
+            am.getRunningServices(200).any {
+                it.service.className == MolduraService::class.java.name
+            }
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
+    fun garantirServico(c: Context) {
+        try {
+            val p = c.getSharedPreferences("cfg", Context.MODE_PRIVATE)
+            if (!p.getBoolean("auto_v1", false)) {
+                p.edit()
+                    .putBoolean("auto_v1", true)
+                    .putBoolean("moldura_on", true)
+                    .putBoolean("cursor_on", true)
+                    .apply()
+            }
+            if (!p.getBoolean("moldura_on", false) && !p.getBoolean("cursor_on", false)) return
+            if (servicoRodando(c)) return
+
+            try {
+                c.packageManager.getServiceInfo(ComponentName(c, MolduraService::class.java), 0)
+            } catch (e: PackageManager.NameNotFoundException) {
+                if (!avisouManifesto) {
+                    avisouManifesto = true
+                    Atalhos.aviso(
+                        c,
+                        "A moldura não está no AndroidManifest.xml. Cole o manifesto da última mensagem e compile de novo."
+                    )
+                }
+                return
+            }
+
+            if (!Settings.canDrawOverlays(c)) {
+                if (!avisouOverlay) {
+                    avisouOverlay = true
+                    Atalhos.aviso(c, "Ative 'Exibir sobre outros apps' para o Sent (Central, Permissões)")
+                }
+                return
+            }
+
+            c.startForegroundService(Intent(c, MolduraService::class.java))
+        } catch (e: Throwable) {
         }
     }
 
@@ -60,7 +117,9 @@ object SentExtra {
 
             override fun onActivityStarted(a: Activity) {}
 
-            override fun onActivityResumed(a: Activity) {}
+            override fun onActivityResumed(a: Activity) {
+                garantirServico(a)
+            }
 
             override fun onActivityPaused(a: Activity) {}
 
@@ -70,6 +129,8 @@ object SentExtra {
 
             override fun onActivityDestroyed(a: Activity) {}
         })
+
+        garantirServico(app)
     }
 }
 
