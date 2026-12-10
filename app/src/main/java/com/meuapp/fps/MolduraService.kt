@@ -16,15 +16,16 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import rikka.shizuku.Shizuku
 
 private class MTarefa(val id: Int, val pkg: String, val l: Int, val t: Int, val r: Int, val b: Int)
 
@@ -45,6 +46,36 @@ private class CursorOverlayView(c: Context, val bmp: Bitmap) : View(c) {
     }
 }
 
+private class CaptureView(c: Context, val dono: MolduraService) : View(c) {
+
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) {
+            requestFocus()
+            requestPointerCapture()
+        }
+    }
+
+    override fun onPointerCaptureChange(hasCapture: Boolean) {
+        super.onPointerCaptureChange(hasCapture)
+        dono.capturaMudou(hasCapture)
+    }
+
+    override fun onCapturedPointerEvent(event: MotionEvent): Boolean {
+        return dono.aoMouse(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (dono.aoTecla(keyCode)) return true
+        return super.onKeyDown(keyCode, event)
+    }
+}
+
 class MolduraService : Service() {
 
     private var wm: WindowManager? = null
@@ -52,7 +83,6 @@ class MolduraService : Service() {
     private val barras = HashMap<Int, MBarra>()
     private val anteriores = HashMap<Int, IntArray>()
     private val conhecidas = HashSet<Int>()
-    private val bordas = ArrayList<View>()
     private var homePkg: String? = null
     private var largura = 0
     private var altura = 0
@@ -69,32 +99,30 @@ class MolduraService : Service() {
 
     private var cursorView: View? = null
     private var cursorLp: WindowManager.LayoutParams? = null
-    private var procCursor: Process? = null
+    private var capView: CaptureView? = null
     private var ultX = -1f
     private var ultY = -1f
     private var hotX = 0f
     private var hotY = 0f
 
     @Volatile
-    private var rodandoCursor = false
-
-    @Volatile
-    private var eventosLidos = 0
-
-    @Volatile
-    private var ultMovCursor = 0L
-
-    @Volatile
-    private var movidoDesdeSync = false
-
-    @Volatile
-    private var ultimaSaidaSF = ""
+    private var capEventos = 0
 
     @Volatile
     private var px = 0f
 
     @Volatile
     private var py = 0f
+
+    private var primAnt = false
+    private var secAnt = false
+    private var downT = 0L
+    private var downX = 0f
+    private var downY = 0f
+    private var sens = 1.0
+    private var sensLida = 0L
+    private var ultScroll = 0L
+    private var ultAvisoShizuku = 0L
 
     private val loopCursor = object : Runnable {
         override fun run() {
@@ -126,14 +154,21 @@ class MolduraService : Service() {
         when (intent?.getStringExtra("acao")) {
             "moldura_on" -> Atalhos.setB(this, "moldura_on", true)
             "moldura_off" -> Atalhos.setB(this, "moldura_on", false)
-            "cursor_on" -> Atalhos.setB(this, "cursor_on", true)
-            "cursor_off" -> Atalhos.setB(this, "cursor_on", false)
+            "cursor_on" -> {
+                Atalhos.setB(this, "cursor_cap", true)
+                Atalhos.setB(this, "cursor_on", true)
+            }
+            "cursor_off" -> {
+                Atalhos.setB(this, "cursor_cap", false)
+                Atalhos.setB(this, "cursor_on", false)
+            }
         }
+        if (!Atalhos.getB(this, "cursor_cap", false)) Atalhos.setB(this, "cursor_on", false)
         if (wm == null) wm = getSystemService(WINDOW_SERVICE) as WindowManager
         atualizarTela()
 
         val mold = Atalhos.getB(this, "moldura_on", false)
-        val cur = Atalhos.getB(this, "cursor_on", false)
+        val cur = Atalhos.getB(this, "cursor_cap", false)
         if ((mold || cur) && !Settings.canDrawOverlays(this)) {
             Atalhos.aviso(this, "Ative 'Exibir sobre outros apps' para o Sent")
             stopSelf()
@@ -178,9 +213,16 @@ class MolduraService : Service() {
         return WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
     }
 
-    private fun alinhar(x: Float?, y: Float?) {
-        if (x != null) px = x.coerceIn(0f, (largura - 1).toFloat())
-        if (y != null) py = y.coerceIn(0f, (altura - 1).toFloat())
+    private fun enviarCmd(cmd: String) {
+        if (!Atalhos.shizukuOk()) {
+            val agora = System.currentTimeMillis()
+            if (agora - ultAvisoShizuku > 5000) {
+                ultAvisoShizuku = agora
+                Atalhos.aviso(this, "Ligue o Shizuku e autorize o app para clicar")
+            }
+            return
+        }
+        worker?.post { Atalhos.rodar(cmd) }
     }
 
     private fun solicitarResize(id: Int, l: Int, t: Int, r: Int, b: Int) {
@@ -228,9 +270,14 @@ class MolduraService : Service() {
         val i = Intent(Intent.ACTION_MAIN)
         i.addCategory(Intent.CATEGORY_HOME)
         homePkg = packageManager.resolveActivity(i, 0)?.activityInfo?.packageName
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         Thread {
             while (moldAtiva) {
                 try {
+                    if (!pm.isInteractive) {
+                        Thread.sleep(1000)
+                        continue
+                    }
                     if (Atalhos.shizukuOk()) {
                         val s = Atalhos.rodar("am stack list 2>&1")
                         val lista = interpretar(s)
@@ -252,7 +299,7 @@ class MolduraService : Service() {
                 } catch (e: Throwable) {
                 }
                 try {
-                    Thread.sleep(1000)
+                    Thread.sleep(200)
                 } catch (e: Throwable) {
                 }
             }
@@ -317,7 +364,7 @@ class MolduraService : Service() {
             wm?.updateViewLayout(b.view, b.lp)
         } catch (e: Throwable) {
         }
-        b.ignoraAte = System.currentTimeMillis() + 2500
+        b.ignoraAte = System.currentTimeMillis() + 2000
     }
 
     private fun alturaTarefa(b: MBarra): Int {
@@ -377,7 +424,7 @@ class MolduraService : Service() {
     private fun criarBarra(t: MTarefa) {
         val r = dp(10).toFloat()
         val fundo = GradientDrawable()
-        fundo.setColor(Atalhos.comAlfa(Atalhos.cartaoTema(this), 0xF5))
+        fundo.setColor(Color.argb(0xF5, 0, 0, 0))
         fundo.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
 
         val v = LinearLayout(this)
@@ -385,10 +432,6 @@ class MolduraService : Service() {
         v.gravity = Gravity.CENTER_VERTICAL
         v.background = fundo
         v.setPadding(dp(12), 0, dp(2), 0)
-        v.setOnHoverListener { _, e ->
-            if (cursorView != null) alinhar(e.rawX, e.rawY)
-            false
-        }
 
         val lp = WindowManager.LayoutParams(
             t.r - t.l,
@@ -407,7 +450,7 @@ class MolduraService : Service() {
 
         val titulo = TextView(this)
         titulo.text = Atalhos.nomeDe(this, t.pkg)
-        titulo.setTextColor(Atalhos.claroTema(this))
+        titulo.setTextColor(Color.WHITE)
         titulo.textSize = 12f
         titulo.maxLines = 1
         titulo.gravity = Gravity.CENTER_VERTICAL
@@ -415,9 +458,9 @@ class MolduraService : Service() {
         arrastar(titulo, b)
 
         v.addView(titulo)
-        v.addView(botao("–", Atalhos.claroTema(this)) { minimizar(b) })
-        v.addView(botao("▢", Atalhos.claroTema(this)) { maximizar(b) })
-        v.addView(botao("✕", Color.parseColor("#FF6B6B")) { fechar(b) })
+        v.addView(botao("–", Color.WHITE) { minimizar(b) })
+        v.addView(botao("▢", Color.WHITE) { maximizar(b) })
+        v.addView(botao("✕", Color.parseColor("#FF5252")) { fechar(b) })
 
         try {
             wm?.addView(v, lp)
@@ -468,7 +511,7 @@ class MolduraService : Service() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     b.arrastando = false
-                    b.ignoraAte = agora + 2500
+                    b.ignoraAte = agora + 2000
                     enviarPosicao(b)
                 }
             }
@@ -476,84 +519,90 @@ class MolduraService : Service() {
         }
     }
 
-    private fun abrirProcesso(cmd: String): Process? {
-        return try {
-            val m = Shizuku::class.java.getDeclaredMethod(
-                "newProcess",
-                Array<String>::class.java,
-                Array<String>::class.java,
-                String::class.java
-            )
-            m.isAccessible = true
-            m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
-        } catch (e: Throwable) {
-            null
+    fun capturaMudou(tem: Boolean) {
+        if (tem) {
+            Atalhos.aviso(this, "Cursor próprio ativo. Esc desliga. Digitar não funciona neste modo.")
         }
     }
 
-    private fun criarBorda(w: Int, h: Int, gravidade: Int, aoHover: (MotionEvent) -> Unit) {
-        val v = View(this)
-        v.setOnHoverListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_HOVER_ENTER ||
-                e.actionMasked == MotionEvent.ACTION_HOVER_MOVE
-            ) {
-                aoHover(e)
+    fun aoTecla(k: Int): Boolean {
+        if (k == KeyEvent.KEYCODE_ESCAPE || k == KeyEvent.KEYCODE_SCROLL_LOCK ||
+            k == KeyEvent.KEYCODE_BREAK
+        ) {
+            Atalhos.setB(this, "cursor_cap", false)
+            Atalhos.setB(this, "cursor_on", false)
+            handler.post {
+                pararCursor()
+                Atalhos.aviso(this, "Cursor próprio desligado")
+                if (!Atalhos.getB(this, "moldura_on", false)) stopSelf()
             }
-            false
+            return true
         }
-        val lp = WindowManager.LayoutParams(
-            w,
-            h,
-            overlayTipo(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        )
-        lp.gravity = gravidade
-        try {
-            wm?.addView(v, lp)
-            bordas.add(v)
-        } catch (e: Throwable) {
-        }
+        return false
     }
 
-    private fun criarBordas() {
-        val g = dp(2)
-        criarBorda(g, altura, Gravity.TOP or Gravity.START) { e -> alinhar(0f, e.rawY) }
-        criarBorda(g, altura, Gravity.TOP or Gravity.END) { e -> alinhar((largura - 1).toFloat(), e.rawY) }
-        criarBorda(largura, g, Gravity.TOP or Gravity.START) { e -> alinhar(e.rawX, 0f) }
-        criarBorda(largura, g, Gravity.BOTTOM or Gravity.START) { e -> alinhar(e.rawX, (altura - 1).toFloat()) }
-    }
-
-    private fun removerBordas() {
-        for (v in bordas) {
-            try {
-                wm?.removeView(v)
-            } catch (e: Throwable) {
+    fun aoMouse(e: MotionEvent): Boolean {
+        capEventos++
+        val agora = System.currentTimeMillis()
+        if (agora - sensLida > 2000) {
+            sensLida = agora
+            val vel = Settings.System.getInt(contentResolver, "pointer_speed", 0)
+            sens = Math.pow(2.0, vel / 4.0)
+        }
+        val a = e.actionMasked
+        if (a == MotionEvent.ACTION_MOVE || a == MotionEvent.ACTION_HOVER_MOVE) {
+            var dx = e.getAxisValue(MotionEvent.AXIS_RELATIVE_X)
+            var dy = e.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+            if (dx == 0f && dy == 0f) {
+                dx = e.x
+                dy = e.y
+            }
+            px = (px + dx * sens).toFloat().coerceIn(0f, (largura - 1).toFloat())
+            py = (py + dy * sens).toFloat().coerceIn(0f, (altura - 1).toFloat())
+        }
+        if (a == MotionEvent.ACTION_SCROLL) {
+            val v = e.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            if (v != 0f && agora - ultScroll > 200) {
+                ultScroll = agora
+                val x = px.toInt()
+                val y = py.toInt()
+                val fim = (y + v * dp(90)).toInt().coerceIn(0, altura - 1)
+                enviarCmd("input swipe " + x + " " + y + " " + x + " " + fim + " 120")
             }
         }
-        bordas.clear()
-    }
 
-    private fun lerPonteiroSF(): FloatArray? {
-        val s = Atalhos.rodar("dumpsys SurfaceFlinger 2>/dev/null | grep -A24 'Sprite'")
-        ultimaSaidaSF = s
-        val reg = Regex(
-            "pos=\\(\\s*(-?[0-9.]+),\\s*(-?[0-9.]+)\\).*?size=\\(\\s*([0-9.]+),\\s*([0-9.]+)\\)"
-        )
-        for (ln in s.lines()) {
-            val m = reg.find(ln) ?: continue
-            val x = m.groupValues[1].toFloatOrNull() ?: continue
-            val y = m.groupValues[2].toFloatOrNull() ?: continue
-            val w = m.groupValues[3].toFloatOrNull() ?: continue
-            val h = m.groupValues[4].toFloatOrNull() ?: continue
-            if (w in 12f..400f && h in 12f..400f) {
-                return floatArrayOf(x + w * 0.12f, y + h * 0.08f)
+        val bs = e.buttonState
+        val prim = (bs and MotionEvent.BUTTON_PRIMARY) != 0
+        val sec = (bs and MotionEvent.BUTTON_SECONDARY) != 0
+        val x = px.toInt()
+        val y = py.toInt()
+        if (prim && !primAnt) {
+            downT = agora
+            downX = px
+            downY = py
+        }
+        if (!prim && primAnt) {
+            val dist = Math.hypot((px - downX).toDouble(), (py - downY).toDouble())
+            val dur = agora - downT
+            if (dist < dp(12)) {
+                if (dur > 500) {
+                    enviarCmd("input swipe " + x + " " + y + " " + x + " " + y + " 700")
+                } else {
+                    enviarCmd("input tap " + x + " " + y)
+                }
+            } else {
+                val d = maxOf(150L, minOf(dur, 1500L))
+                enviarCmd(
+                    "input swipe " + downX.toInt() + " " + downY.toInt() + " " + x + " " + y + " " + d
+                )
             }
         }
-        return null
+        if (sec && !secAnt) {
+            enviarCmd("input swipe " + x + " " + y + " " + x + " " + y + " 700")
+        }
+        primAnt = prim
+        secAnt = sec
+        return true
     }
 
     private fun iniciarCursor() {
@@ -563,6 +612,20 @@ class MolduraService : Service() {
         val h = Atalhos.hotspot(Atalhos.indiceCursor(this), bmp.width.toFloat())
         hotX = h.first
         hotY = h.second
+
+        val cap = CaptureView(this, this)
+        val lpc = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayTipo(),
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lpc.gravity = Gravity.TOP or Gravity.START
 
         val v = CursorOverlayView(this, bmp)
         val lp = WindowManager.LayoutParams(
@@ -580,135 +643,39 @@ class MolduraService : Service() {
         px = largura / 2f
         py = altura / 2f
         ultX = -1f
+        capEventos = 0
+        primAnt = false
+        secAnt = false
         try {
-            criarBordas()
+            wm?.addView(cap, lpc)
+            capView = cap
             wm?.addView(v, lp)
             cursorView = v
             cursorLp = lp
         } catch (e: Throwable) {
             Atalhos.aviso(this, "Cursor: não consegui desenhar por cima dos apps")
+            pararCursor()
             return
         }
         handler.post(loopCursor)
 
-        eventosLidos = 0
-        movidoDesdeSync = false
-        rodandoCursor = true
+        handler.postDelayed({
+            capView?.let {
+                if (it.hasWindowFocus()) {
+                    it.requestFocus()
+                    it.requestPointerCapture()
+                }
+            }
+        }, 400)
 
         handler.postDelayed({
-            if (cursorView != null) {
-                if (eventosLidos == 0) {
-                    Atalhos.aviso(
-                        this,
-                        "Cursor: nenhum movimento do mouse chegou. O GG Mouse Pro ou o Panda pode estar segurando o mouse. Teste com eles fechados."
-                    )
-                }
+            if (cursorView != null && capEventos == 0) {
+                Atalhos.aviso(
+                    this,
+                    "Cursor: o Android não deu a captura do mouse (outro app está com o foco). Feche o GG Mouse Pro e o Panda e tente de novo."
+                )
             }
         }, 4000)
-
-        Thread {
-            var falhas = 0
-            var deuCerto = false
-            while (rodandoCursor) {
-                try {
-                    Thread.sleep(250)
-                } catch (e: Throwable) {
-                }
-                if (!movidoDesdeSync) continue
-                if (System.currentTimeMillis() - ultMovCursor < 250) continue
-                movidoDesdeSync = false
-                if (!Atalhos.shizukuOk()) continue
-                val pos = lerPonteiroSF()
-                if (pos != null) {
-                    alinhar(pos[0], pos[1])
-                    if (!deuCerto) {
-                        deuCerto = true
-                        Atalhos.aviso(this, "Cursor: alinhado pela posição real do sistema")
-                    }
-                } else {
-                    falhas++
-                    if (falhas == 3) {
-                        Atalhos.aviso(
-                            this,
-                            "Cursor: não achei a posição do cursor no sistema. Saída: " + ultimaSaidaSF.take(110)
-                        )
-                    }
-                }
-            }
-        }.start()
-
-        Thread {
-            val p = abrirProcesso("getevent -lt 2>&1")
-            if (p == null) {
-                Atalhos.aviso(this, "Cursor: não consegui ler o mouse")
-                return@Thread
-            }
-            procCursor = p
-
-            val vel = Settings.System.getInt(contentResolver, "pointer_speed", 0)
-            val base = Math.pow(2.0, vel / 4.0)
-            val regT = Regex("\\[\\s*(\\d+\\.\\d+)\\]")
-            val regX = Regex("EV_REL\\s+REL_X\\s+([0-9a-fA-F]{8})")
-            val regY = Regex("EV_REL\\s+REL_Y\\s+([0-9a-fA-F]{8})")
-            var ax = 0.0
-            var ay = 0.0
-            var rawX = 0.0
-            var rawY = 0.0
-            var tAtual = 0.0
-            var ultT = 0.0
-            val hist = ArrayList<DoubleArray>()
-            try {
-                val r = p.inputStream.bufferedReader()
-                while (rodandoCursor) {
-                    val ln = r.readLine() ?: break
-                    val mt = regT.find(ln)
-                    if (mt != null) tAtual = mt.groupValues[1].toDouble() * 1000.0
-                    val mx = regX.find(ln)
-                    if (mx != null) {
-                        ax += java.lang.Long.parseLong(mx.groupValues[1], 16).toInt().toDouble()
-                        continue
-                    }
-                    val my = regY.find(ln)
-                    if (my != null) {
-                        ay += java.lang.Long.parseLong(my.groupValues[1], 16).toInt().toDouble()
-                        continue
-                    }
-                    if (ln.contains("SYN_REPORT")) {
-                        if (ax == 0.0 && ay == 0.0) continue
-                        val t = if (tAtual > 0.0) tAtual else System.nanoTime() / 1000000.0
-                        if (t - ultT > 100.0) hist.clear()
-                        ultT = t
-                        rawX += ax
-                        rawY += ay
-                        hist.add(doubleArrayOf(t, rawX, rawY))
-                        while (hist.size > 2 && t - hist[0][0] > 100.0) hist.removeAt(0)
-                        var fator = 1.0
-                        if (hist.size >= 2) {
-                            val dt = (t - hist[0][0]) / 1000.0
-                            if (dt > 0.0) {
-                                val vx = (rawX - hist[0][1]) / dt
-                                val vy = (rawY - hist[0][2]) / dt
-                                val rapidez = Math.hypot(vx, vy) * base
-                                if (rapidez >= 3000.0) {
-                                    fator = 3.0
-                                } else if (rapidez > 500.0) {
-                                    fator = 1.0 + (rapidez - 500.0) / 2500.0 * 2.0
-                                }
-                            }
-                        }
-                        val total = base * fator
-                        px = (px + ax * total).toFloat().coerceIn(0f, (largura - 1).toFloat())
-                        py = (py + ay * total).toFloat().coerceIn(0f, (altura - 1).toFloat())
-                        ax = 0.0
-                        ay = 0.0
-                        eventosLidos++
-                        ultMovCursor = System.currentTimeMillis()
-                        movidoDesdeSync = true
-                    }
-                }
-            } catch (e: Throwable) {
-            }
-        }.start()
     }
 
     private fun posicionar() {
@@ -722,18 +689,20 @@ class MolduraService : Service() {
     }
 
     private fun pararCursor() {
-        rodandoCursor = false
+        handler.removeCallbacks(loopCursor)
         try {
-            procCursor?.destroy()
+            capView?.releasePointerCapture()
         } catch (e: Throwable) {
         }
-        procCursor = null
-        handler.removeCallbacks(loopCursor)
-        removerBordas()
+        try {
+            capView?.let { wm?.removeView(it) }
+        } catch (e: Throwable) {
+        }
         try {
             cursorView?.let { wm?.removeView(it) }
         } catch (e: Throwable) {
         }
+        capView = null
         cursorView = null
         cursorLp = null
     }
