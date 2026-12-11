@@ -1,5 +1,6 @@
 package com.meuapp.fps
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -24,6 +26,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -39,9 +43,18 @@ private class MBarra(
 )
 
 private class CursorOverlayView(c: Context, val bmp: Bitmap) : View(c) {
+    private var cx = 0f
+    private var cy = 0f
+
+    fun mover(x: Float, y: Float) {
+        cx = x
+        cy = y
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawBitmap(bmp, 0f, 0f, null)
+        canvas.drawBitmap(bmp, cx, cy, null)
     }
 }
 
@@ -193,8 +206,19 @@ class MolduraService : Service() {
             val numero = if (paraJanela) "5" else "1"
             val abrir = "am start -n " + comp + " --windowingMode " + numero + " -f 0x10000000 2>&1"
 
-            // 1a tentativa: trocar sem fechar o app
+            // troca direta, sem fechar o app
             ultMudanca = System.currentTimeMillis()
+            val erro = Toque.modoJanela(c, id, if (paraJanela) 5 else 1)
+            Thread.sleep(400)
+            ultMudanca = System.currentTimeMillis()
+            val novo = modoDa(id)
+            if (novo != null && (novo == "freeform") == paraJanela) {
+                if (paraJanela) redimensionar(id, janelaPadrao(telaReal(c)))
+                return
+            }
+            if (erro.isNotEmpty()) Atalhos.aviso(c, "Troca direta falhou: " + erro.take(120))
+
+            // reserva: pedir pelo comando comum
             Atalhos.rodar(abrir)
             Thread.sleep(600)
             ultMudanca = System.currentTimeMillis()
@@ -243,10 +267,7 @@ class MolduraService : Service() {
     private var primeiraLeitura = true
 
     private var cursorView: View? = null
-    private var cursorLp: WindowManager.LayoutParams? = null
     private var capView: CaptureView? = null
-    private var ultX = -1f
-    private var ultY = -1f
     private var hotX = 0f
     private var hotY = 0f
 
@@ -267,20 +288,117 @@ class MolduraService : Service() {
     private var sens = 1.0
     private var sensLida = 0L
     private var ultScroll = 0L
-    private var ultAvisoShizuku = 0L
+    private var tocando = false
+    private var digitando = false
+    private var avisouCursor = false
+    private var semCampo = 0
+    private var cliqueX = 0f
+    private var cliqueY = 0f
 
-    private val loopCursor = object : Runnable {
+    private val vigiaCampo = object : Runnable {
         override fun run() {
-            if (cursorView != null) {
-                if (px != ultX || py != ultY) {
-                    posicionar()
-                    ultX = px
-                    ultY = py
+            if (!digitando) return
+            worker?.post {
+                val tem = temCampoFocado()
+                handler.post {
+                    semCampo = if (tem) 0 else semCampo + 1
+                    if (semCampo >= 2) voltarCursor()
                 }
-                handler.postDelayed(this, 16)
             }
+            handler.postDelayed(this, 600)
         }
     }
+
+    // existe um campo de texto editável nesse ponto da tela?
+    private fun campoEm(x: Int, y: Int): Boolean {
+        val acess = TeclaService.instancia ?: return false
+        try {
+            val info = acess.serviceInfo
+            val flag = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            if (info.flags and flag == 0) {
+                info.flags = info.flags or flag
+                acess.serviceInfo = info
+                Thread.sleep(200)
+            }
+            for (janela in acess.windows) {
+                val area = Rect()
+                janela.getBoundsInScreen(area)
+                if (!area.contains(x, y)) continue
+                val raiz = janela.root ?: continue
+                if (procurar(raiz, x, y, intArrayOf(0))) return true
+                if (janela.type == AccessibilityWindowInfo.TYPE_APPLICATION) return false
+            }
+        } catch (e: Throwable) {
+        }
+        return false
+    }
+
+    private fun procurar(no: AccessibilityNodeInfo, x: Int, y: Int, vistos: IntArray): Boolean {
+        if (vistos[0]++ > 2500) return false
+        val area = Rect()
+        no.getBoundsInScreen(area)
+        if (no.isEditable && no.isVisibleToUser && area.contains(x, y)) return true
+        for (i in 0 until no.childCount) {
+            val filho = no.getChild(i) ?: continue
+            if (procurar(filho, x, y, vistos)) return true
+        }
+        return false
+    }
+
+    private fun temCampoFocado(): Boolean {
+        val acess = TeclaService.instancia ?: return false
+        return try {
+            acess.windows.any {
+                it.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true
+            }
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
+    private fun conferirCampo(x: Int, y: Int) {
+        handler.postDelayed({
+            worker?.post {
+                if (campoEm(x, y)) handler.post { pausarParaDigitar() }
+            }
+        }, 150)
+    }
+
+    // solta o mouse e o teclado para o app
+    private fun pausarParaDigitar() {
+        val cap = capView ?: return
+        if (digitando) return
+        val lp = cap.layoutParams as WindowManager.LayoutParams
+        lp.flags = (lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) and
+            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM.inv()
+        digitando = true
+        semCampo = 0
+        try {
+            cap.releasePointerCapture()
+            wm?.updateViewLayout(cap, lp)
+        } catch (e: Throwable) {
+        }
+        cursorView?.visibility = View.INVISIBLE
+        handler.postDelayed(vigiaCampo, 1200)
+    }
+
+    private fun voltarCursor() {
+        val cap = capView ?: return
+        if (!digitando) return
+        digitando = false
+        handler.removeCallbacks(vigiaCampo)
+        val lp = cap.layoutParams as WindowManager.LayoutParams
+        lp.flags = (lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()) or
+            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+        primAnt = false
+        secAnt = false
+        try {
+            wm?.updateViewLayout(cap, lp)
+        } catch (e: Throwable) {
+        }
+        cursorView?.visibility = View.VISIBLE
+    }
+    private var ultAvisoShizuku = 0L
 
     private fun dp(v: Int): Int {
         return (v * resources.displayMetrics.density).toInt()
@@ -658,8 +776,9 @@ class MolduraService : Service() {
     }
 
     fun capturaMudou(tem: Boolean) {
-        if (tem) {
-            Atalhos.aviso(this, "Cursor próprio ativo. Esc desliga. Digitar não funciona neste modo.")
+        if (tem && !avisouCursor) {
+            avisouCursor = true
+            Atalhos.aviso(this, "Cursor próprio ativo. Clique num campo para digitar. Esc desliga.")
         }
     }
 
@@ -697,10 +816,14 @@ class MolduraService : Service() {
             }
             px = (px + dx * sens).toFloat().coerceIn(0f, (largura - 1).toFloat())
             py = (py + dy * sens).toFloat().coerceIn(0f, (altura - 1).toFloat())
+            posicionar()
+            if (tocando) Toque.tocar(MotionEvent.ACTION_MOVE, px, py)
         }
         if (a == MotionEvent.ACTION_SCROLL) {
             val v = e.getAxisValue(MotionEvent.AXIS_VSCROLL)
-            if (v != 0f && agora - ultScroll > 200) {
+            if (v != 0f && Toque.pronto) {
+                Toque.rolar(px, py, v)
+            } else if (v != 0f && agora - ultScroll > 200) {
                 ultScroll = agora
                 val x = px.toInt()
                 val y = py.toInt()
@@ -714,6 +837,34 @@ class MolduraService : Service() {
         val sec = (bs and MotionEvent.BUTTON_SECONDARY) != 0
         val x = px.toInt()
         val y = py.toInt()
+        if (prim && !primAnt) {
+            cliqueX = px
+            cliqueY = py
+        }
+        if (!prim && primAnt && Math.hypot((px - cliqueX).toDouble(), (py - cliqueY).toDouble()) < dp(12)) {
+            conferirCampo(x, y)
+        }
+        if (Toque.pronto || tocando) {
+            if (prim && !primAnt) {
+                tocando = true
+                Toque.tocar(MotionEvent.ACTION_DOWN, px, py)
+            }
+            if (!prim && primAnt && tocando) {
+                tocando = false
+                Toque.tocar(MotionEvent.ACTION_UP, px, py)
+            }
+            if (sec && !secAnt && !tocando) {
+                val sx = px
+                val sy = py
+                Toque.tocar(MotionEvent.ACTION_DOWN, sx, sy)
+                handler.postDelayed({ Toque.tocar(MotionEvent.ACTION_UP, sx, sy) }, 600)
+            }
+            primAnt = prim
+            secAnt = sec
+            return true
+        }
+        // reserva (canal ainda conectando): jeito antigo
+        Toque.ligar(this)
         if (prim && !primAnt) {
             downT = agora
             downX = px
@@ -764,11 +915,12 @@ class MolduraService : Service() {
             PixelFormat.TRANSLUCENT
         )
         lpc.gravity = Gravity.TOP or Gravity.START
+        usarTelaToda(lpc)
 
         val v = CursorOverlayView(this, bmp)
         val lp = WindowManager.LayoutParams(
-            bmp.width,
-            bmp.height,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
             overlayTipo(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -777,11 +929,13 @@ class MolduraService : Service() {
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
+        usarTelaToda(lp)
 
         px = largura / 2f
         py = altura / 2f
-        ultX = -1f
         capEventos = 0
+        tocando = false
+        Toque.ligar(this)
         primAnt = false
         secAnt = false
         try {
@@ -789,13 +943,12 @@ class MolduraService : Service() {
             capView = cap
             wm?.addView(v, lp)
             cursorView = v
-            cursorLp = lp
         } catch (e: Throwable) {
             Atalhos.aviso(this, "Cursor: não consegui desenhar por cima dos apps")
             pararCursor()
             return
         }
-        handler.post(loopCursor)
+        posicionar()
 
         handler.postDelayed({
             capView?.let {
@@ -817,17 +970,16 @@ class MolduraService : Service() {
     }
 
     private fun posicionar() {
-        val lp = cursorLp ?: return
-        lp.x = (px - hotX).toInt()
-        lp.y = (py - hotY).toInt()
-        try {
-            wm?.updateViewLayout(cursorView, lp)
-        } catch (e: Throwable) {
-        }
+        (cursorView as? CursorOverlayView)?.mover(px - hotX, py - hotY)
     }
 
     private fun pararCursor() {
-        handler.removeCallbacks(loopCursor)
+        if (tocando) Toque.tocar(MotionEvent.ACTION_CANCEL, px, py)
+        tocando = false
+        digitando = false
+        avisouCursor = false
+        handler.removeCallbacks(vigiaCampo)
+        Toque.desligar()
         try {
             capView?.releasePointerCapture()
         } catch (e: Throwable) {
@@ -842,7 +994,6 @@ class MolduraService : Service() {
         }
         capView = null
         cursorView = null
-        cursorLp = null
     }
 
     override fun onDestroy() {
