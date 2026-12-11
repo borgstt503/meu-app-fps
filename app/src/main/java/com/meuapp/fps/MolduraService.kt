@@ -68,11 +68,20 @@ private class CaptureView(c: Context, val dono: MolduraService) : View(c) {
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        esconderNavegacao()
+    }
+
+    // quem tem o foco manda na barra de navegação
+    @Suppress("DEPRECATION")
+    private fun esconderNavegacao() {
+        systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus) {
+            esconderNavegacao()
             requestFocus()
             requestPointerCapture()
         }
@@ -101,6 +110,14 @@ private class CaptureView(c: Context, val dono: MolduraService) : View(c) {
 class MolduraService : Service() {
 
     companion object {
+
+        @Volatile
+        private var ativo: MolduraService? = null
+
+        // chamado quando um painel ou barra do Sent aparece
+        fun subirCursor() {
+            ativo?.let { s -> s.handler.post { s.cursorPorCima() } }
+        }
 
         @Volatile
         private var ultMudanca = 0L
@@ -429,6 +446,7 @@ class MolduraService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        ativo = this
         workerThread.start()
         worker = Handler(workerThread.looper)
     }
@@ -885,8 +903,9 @@ class MolduraService : Service() {
         if (Toque.pronto || tocando) {
             if (prim && !primAnt) {
                 tocando = true
-                // clique de mouse: arrastar seleciona texto e clique duplo funciona
-                cliqueMouse = true
+                // clique de mouse: arrastar seleciona texto e clique duplo funciona.
+                // Na tela de recentes vai como dedo, para dar para arrastar o app
+                cliqueMouse = !telaDeDedo()
                 Toque.tocar(MotionEvent.ACTION_DOWN, px, py, cliqueMouse)
             }
             if (!prim && primAnt && tocando) {
@@ -927,6 +946,11 @@ class MolduraService : Service() {
         return true
     }
 
+    private fun telaDeDedo(): Boolean {
+        val p = TeclaService.topo
+        return p.contains("launcher") || p.contains("quickstep") || p == "com.android.systemui"
+    }
+
     private var marcaCursor = ""
 
     // muda quando o estilo, tamanho, cor ou imagem do cursor mudam
@@ -959,12 +983,35 @@ class MolduraService : Service() {
         }
     }
 
+    private var wmCursor: WindowManager? = null
+
+    // a camada da acessibilidade fica acima do painel (F9) e da barra (F3)
+    private fun porCursor(v: View, lp: WindowManager.LayoutParams) {
+        val acess = TeclaService.instancia
+        if (acess != null) {
+            try {
+                val w = acess.getSystemService(WINDOW_SERVICE) as WindowManager
+                lp.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                w.addView(v, lp)
+                wmCursor = w
+                return
+            } catch (e: Throwable) {
+            }
+        }
+        lp.type = overlayTipo()
+        wm?.addView(v, lp)
+        wmCursor = wm
+    }
+
     private fun cursorPorCima() {
         val c = cursorView ?: return
+        val lp = c.layoutParams as? WindowManager.LayoutParams ?: return
         try {
-            val lp = c.layoutParams
-            wm?.removeViewImmediate(c)
-            wm?.addView(c, lp)
+            wmCursor?.removeViewImmediate(c)
+        } catch (e: Throwable) {
+        }
+        try {
+            porCursor(c, lp)
         } catch (e: Throwable) {
         }
     }
@@ -1136,7 +1183,7 @@ class MolduraService : Service() {
         try {
             wm?.addView(cap, lpc)
             capView = cap
-            wm?.addView(v, lp)
+            porCursor(v, lp)
             cursorView = v
         } catch (e: Throwable) {
             Atalhos.aviso(this, "Cursor: não consegui desenhar por cima dos apps")
@@ -1177,7 +1224,7 @@ class MolduraService : Service() {
         } catch (e: Throwable) {
         }
         try {
-            cursorView?.let { wm?.removeView(it) }
+            cursorView?.let { wmCursor?.removeView(it) }
         } catch (e: Throwable) {
         }
         capView = null
@@ -1185,6 +1232,7 @@ class MolduraService : Service() {
     }
 
     override fun onDestroy() {
+        ativo = null
         vigiandoApp = false
         handler.removeCallbacks(vigiaApp)
         pararMoldura()
