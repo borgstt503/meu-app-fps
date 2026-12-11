@@ -885,14 +885,15 @@ class MolduraService : Service() {
         if (Toque.pronto || tocando) {
             if (prim && !primAnt) {
                 tocando = true
-                cliqueMouse = appDeArquivos()
+                // clique de mouse: arrastar seleciona texto e clique duplo funciona
+                cliqueMouse = true
                 Toque.tocar(MotionEvent.ACTION_DOWN, px, py, cliqueMouse)
             }
             if (!prim && primAnt && tocando) {
                 tocando = false
                 Toque.tocar(MotionEvent.ACTION_UP, px, py, cliqueMouse)
             }
-            if (sec && !secAnt && !tocando) segurar()
+            if (sec && !secAnt && !tocando) Toque.direito(px, py)
             primAnt = prim
             secAnt = sec
             return true
@@ -1046,12 +1047,6 @@ class MolduraService : Service() {
         val nome = Atalhos.nomeDe(this, pkg).lowercase()
         return nome.contains("free fire") || nome.contains("panda mouse") ||
             nome.contains("gg mouse")
-    }
-
-    private fun appDeArquivos(): Boolean {
-        val p = pacoteFrente
-        return p.contains("documentsui") || p.contains("filemanager") ||
-            p == "com.google.android.apps.nbu.files"
     }
 
     private val vigiaApp = object : Runnable {
