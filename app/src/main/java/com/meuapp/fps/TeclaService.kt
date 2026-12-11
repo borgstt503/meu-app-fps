@@ -279,7 +279,13 @@ class TeclaService : AccessibilityService() {
                 KeyEvent.KEYCODE_F9 -> alternarPainel()
                 KeyEvent.KEYCODE_F10 -> alternarOverlayFps()
                 KeyEvent.KEYCODE_F12 -> alternarTela()
-                else -> if (barra != null) esconder() else mostrar()
+                else -> if (event.isShiftPressed) {
+                    // Shift + F11: barra de apps
+                    if (barra != null) esconder() else mostrar()
+                } else {
+                    // F11: janela / tela cheia
+                    MolduraService.alternarF11(this)
+                }
             }
         }
         return true
