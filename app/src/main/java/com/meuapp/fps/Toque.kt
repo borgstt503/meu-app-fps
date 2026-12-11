@@ -20,7 +20,7 @@ class ToqueService : Binder() {
 
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
         when (code) {
-            1 -> tocar(data.readInt(), data.readFloat(), data.readFloat())
+            1 -> tocar(data.readInt(), data.readFloat(), data.readFloat(), data.readInt() == 1)
             2 -> rolar(data.readFloat(), data.readFloat(), data.readFloat())
             3 -> {
                 val r = mudarModo(data.readInt(), data.readInt())
@@ -51,11 +51,32 @@ class ToqueService : Binder() {
         }
     }
 
-    private fun tocar(acao: Int, x: Float, y: Float) {
+    private fun tocar(acao: Int, x: Float, y: Float, mouse: Boolean) {
         val agora = SystemClock.uptimeMillis()
         if (acao == MotionEvent.ACTION_DOWN) inicio = agora
-        val e = MotionEvent.obtain(inicio, agora, acao, x, y, 0)
-        e.source = InputDevice.SOURCE_TOUCHSCREEN
+        if (!mouse) {
+            val e = MotionEvent.obtain(inicio, agora, acao, x, y, 0)
+            e.source = InputDevice.SOURCE_TOUCHSCREEN
+            enviar(e)
+            return
+        }
+        // clique de mouse de verdade (apps de arquivos usam clique duplo)
+        val p = MotionEvent.PointerProperties()
+        p.id = 0
+        p.toolType = MotionEvent.TOOL_TYPE_MOUSE
+        val c = MotionEvent.PointerCoords()
+        c.x = x
+        c.y = y
+        c.pressure = 1f
+        val botao = if (acao == MotionEvent.ACTION_UP || acao == MotionEvent.ACTION_CANCEL) {
+            0
+        } else {
+            MotionEvent.BUTTON_PRIMARY
+        }
+        val e = MotionEvent.obtain(
+            inicio, agora, acao, 1, arrayOf(p), arrayOf(c),
+            0, botao, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0
+        )
         enviar(e)
     }
 
@@ -111,7 +132,7 @@ object Toque {
         try {
             val a = Shizuku.UserServiceArgs(
                 ComponentName(c.packageName, ToqueService::class.java.name)
-            ).daemon(false).processNameSuffix("toque").version(2)
+            ).daemon(false).processNameSuffix("toque").version(3)
             args = a
             Shizuku.bindUserService(a, conexao)
         } catch (e: Throwable) {
@@ -162,11 +183,12 @@ object Toque {
         }
     }
 
-    fun tocar(acao: Int, x: Float, y: Float) {
+    fun tocar(acao: Int, x: Float, y: Float, mouse: Boolean = false) {
         mandar(1) {
             it.writeInt(acao)
             it.writeFloat(x)
             it.writeFloat(y)
+            it.writeInt(if (mouse) 1 else 0)
         }
     }
 
