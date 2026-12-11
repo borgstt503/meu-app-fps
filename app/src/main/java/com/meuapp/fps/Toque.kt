@@ -26,6 +26,7 @@ class ToqueService : Binder() {
                 val r = mudarModo(data.readInt(), data.readInt())
                 reply?.writeString(r)
             }
+            4 -> direito(data.readFloat(), data.readFloat())
             16777115 -> System.exit(0)
             else -> return super.onTransact(code, data, reply, flags)
         }
@@ -77,6 +78,39 @@ class ToqueService : Binder() {
             inicio, agora, acao, 1, arrayOf(p), arrayOf(c),
             0, botao, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0
         )
+        enviar(e)
+    }
+
+    // botão direito igual ao do ponteiro do Android
+    private fun direito(x: Float, y: Float) {
+        val t = SystemClock.uptimeMillis()
+        val b = MotionEvent.BUTTON_SECONDARY
+        botao(t, MotionEvent.ACTION_DOWN, x, y, b)
+        botao(t, MotionEvent.ACTION_BUTTON_PRESS, x, y, b)
+        botao(t, MotionEvent.ACTION_BUTTON_RELEASE, x, y, 0)
+        botao(t, MotionEvent.ACTION_UP, x, y, 0)
+    }
+
+    private fun botao(t: Long, acao: Int, x: Float, y: Float, estado: Int) {
+        val p = MotionEvent.PointerProperties()
+        p.id = 0
+        p.toolType = MotionEvent.TOOL_TYPE_MOUSE
+        val c = MotionEvent.PointerCoords()
+        c.x = x
+        c.y = y
+        c.pressure = 1f
+        val e = MotionEvent.obtain(
+            t, SystemClock.uptimeMillis(), acao, 1, arrayOf(p), arrayOf(c),
+            0, estado, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0
+        )
+        if (acao == MotionEvent.ACTION_BUTTON_PRESS || acao == MotionEvent.ACTION_BUTTON_RELEASE) {
+            try {
+                MotionEvent::class.java
+                    .getMethod("setActionButton", Int::class.javaPrimitiveType)
+                    .invoke(e, MotionEvent.BUTTON_SECONDARY)
+            } catch (x: Throwable) {
+            }
+        }
         enviar(e)
     }
 
@@ -132,7 +166,7 @@ object Toque {
         try {
             val a = Shizuku.UserServiceArgs(
                 ComponentName(c.packageName, ToqueService::class.java.name)
-            ).daemon(false).processNameSuffix("toque").version(3)
+            ).daemon(false).processNameSuffix("toque").version(4)
             args = a
             Shizuku.bindUserService(a, conexao)
         } catch (e: Throwable) {
@@ -189,6 +223,13 @@ object Toque {
             it.writeFloat(x)
             it.writeFloat(y)
             it.writeInt(if (mouse) 1 else 0)
+        }
+    }
+
+    fun direito(x: Float, y: Float) {
+        mandar(4) {
+            it.writeFloat(x)
+            it.writeFloat(y)
         }
     }
 
