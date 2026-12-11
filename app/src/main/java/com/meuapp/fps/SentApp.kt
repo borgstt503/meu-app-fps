@@ -2,6 +2,11 @@ package com.meuapp.fps
 
 import android.app.Activity
 import android.app.Application
+import rikka.shizuku.Shizuku
+import android.provider.Settings
+import android.net.Uri
+import android.content.Intent
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -277,6 +282,76 @@ object Aparencia {
     }
 }
 
+// na primeira vez, pede uma permissão de cada vez
+object PrimeiraVez {
+
+    private var aberta: AlertDialog? = null
+    private var adiado = false
+
+    fun mostrar(a: Activity) {
+        val nome = a.javaClass.simpleName
+        if (nome != "DesktopActivity" && nome != "CentralActivity") return
+        try {
+            aberta?.dismiss()
+        } catch (e: Throwable) {
+        }
+        aberta = null
+        if (adiado || Atalhos.getB(a, "perm_ok", false)) return
+
+        val rodando = try {
+            Shizuku.pingBinder()
+        } catch (e: Throwable) {
+            false
+        }
+        val acc = Settings.Secure.getString(
+            a.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: ""
+
+        if (!Atalhos.shizukuOk()) {
+            if (rodando) {
+                pedir(a, "Permitir o Shizuku", "Toque em Permitir e aceite o pedido.", "Permitir") {
+                    Shizuku.requestPermission(1)
+                }
+            } else {
+                pedir(a, "Ative o Shizuku", "Abra o Shizuku, toque em Iniciar e volte aqui.", "Abrir Shizuku") {
+                    Atalhos.abrirNormal(a, "moe.shizuku.privileged.api")
+                }
+            }
+        } else if (!Settings.canDrawOverlays(a)) {
+            pedir(a, "Exibir sobre outros apps", "Necessário para o cursor e as janelas.", "Permitir") {
+                a.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + a.packageName)
+                    )
+                )
+            }
+        } else if (!acc.contains(a.packageName + "/")) {
+            pedir(a, "Ative o Sent atalhos", "Na Acessibilidade, ligue o Sent atalhos.", "Ativar") {
+                a.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        } else {
+            Atalhos.setB(a, "perm_ok", true)
+        }
+    }
+
+    private fun pedir(a: Activity, titulo: String, texto: String, botao: String, acao: () -> Unit) {
+        aberta = AlertDialog.Builder(a)
+            .setTitle(titulo)
+            .setMessage(texto)
+            .setCancelable(false)
+            .setPositiveButton(botao) { _, _ ->
+                try {
+                    acao()
+                } catch (e: Throwable) {
+                    Atalhos.aviso(a, "Não foi possível abrir")
+                }
+            }
+            .setNegativeButton("Depois") { _, _ -> adiado = true }
+            .show()
+    }
+}
+
 class SentApp : Application() {
 
     override fun onCreate() {
@@ -288,6 +363,7 @@ class SentApp : Application() {
 
             override fun onActivityResumed(a: Activity) {
                 Aparencia.aplicar(a)
+                PrimeiraVez.mostrar(a)
             }
 
             override fun onActivityPaused(a: Activity) {}
