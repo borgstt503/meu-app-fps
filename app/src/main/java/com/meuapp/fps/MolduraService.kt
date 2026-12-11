@@ -35,8 +35,7 @@ private class MBarra(
     val lp: WindowManager.LayoutParams,
     var tarefa: MTarefa,
     var arrastando: Boolean,
-    var ultMov: Long,
-    var ignoraAte: Long
+    var ultMov: Long
 )
 
 private class CursorOverlayView(c: Context, val bmp: Bitmap) : View(c) {
@@ -78,11 +77,143 @@ private class CaptureView(c: Context, val dono: MolduraService) : View(c) {
 
 class MolduraService : Service() {
 
+    companion object {
+
+        // tamanho que a janela tinha antes de ir para tela cheia
+        private val salvas = java.util.concurrent.ConcurrentHashMap<Int, IntArray>()
+
+        @Volatile
+        private var ultMudanca = 0L
+
+        @Volatile
+        private var f11Ocupado = false
+
+        private var pedidoReabrir = 0L
+        private var pacoteReabrir = ""
+
+        @Suppress("DEPRECATION")
+        private fun telaReal(c: Context): DisplayMetrics {
+            val dm = DisplayMetrics()
+            val w = c.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            w.defaultDisplay.getRealMetrics(dm)
+            return dm
+        }
+
+        private fun ehTelaCheia(a: IntArray, dm: DisplayMetrics): Boolean {
+            return a[2] - a[0] >= dm.widthPixels * 0.92 && a[3] - a[1] >= dm.heightPixels * 0.85
+        }
+
+        private fun limites(id: Int): IntArray? {
+            val s = Atalhos.rodar("am stack list 2>&1")
+            val reg = Regex(
+                "taskId=" + id + ":.*?bounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]"
+            )
+            val g = reg.find(s)?.groupValues ?: return null
+            return intArrayOf(g[1].toInt(), g[2].toInt(), g[3].toInt(), g[4].toInt())
+        }
+
+        private fun redimensionar(id: Int, a: IntArray) {
+            ultMudanca = System.currentTimeMillis()
+            Atalhos.rodar(
+                "am task resize " + id + " " + a[0] + " " + a[1] + " " + a[2] + " " + a[3] + " 2>&1"
+            )
+            ultMudanca = System.currentTimeMillis()
+        }
+
+        private fun janelaPadrao(dm: DisplayMetrics): IntArray {
+            val w = (dm.widthPixels * 0.6f).toInt()
+            val h = (dm.heightPixels * 0.7f).toInt()
+            val l = (dm.widthPixels - w) / 2
+            val t = (dm.heightPixels - h) / 2
+            return intArrayOf(l, t, l + w, t + h)
+        }
+
+        // F11: alterna o app da frente entre janela e tela cheia
+        fun alternarF11(c: Context) {
+            if (!Atalhos.shizukuOk()) {
+                Atalhos.aviso(c, "Ligue o Shizuku e autorize o app")
+                return
+            }
+            if (f11Ocupado) return
+            f11Ocupado = true
+            Thread {
+                try {
+                    executarF11(c)
+                } catch (e: Throwable) {
+                    Atalhos.aviso(c, "F11 falhou: " + e.message)
+                }
+                f11Ocupado = false
+            }.start()
+        }
+
+        private fun executarF11(c: Context) {
+            val r = Atalhos.rodar("dumpsys activity activities | grep ResumedActivity")
+            val linhas = r.lines()
+            val linha = linhas.firstOrNull { it.contains("topResumedActivity") }
+                ?: linhas.firstOrNull { it.contains("ResumedActivity") }
+            val m = linha?.let { Regex("\\su\\d+\\s+([\\w.]+)/\\S+\\s+t(\\d+)").find(it) }
+            if (m == null) {
+                Atalhos.aviso(c, "Não achei o app da frente")
+                return
+            }
+            val pkg = m.groupValues[1]
+            val id = m.groupValues[2].toInt()
+            val inicio = Intent(Intent.ACTION_MAIN)
+            inicio.addCategory(Intent.CATEGORY_HOME)
+            val home = c.packageManager.resolveActivity(inicio, 0)?.activityInfo?.packageName
+            if (pkg == c.packageName || pkg == home || pkg == "com.android.systemui") {
+                Atalhos.aviso(c, "Abra um app antes de apertar F11")
+                return
+            }
+            val dm = telaReal(c)
+            val atual = limites(id)
+            if (atual == null) {
+                Atalhos.aviso(c, "Não achei a janela desse app")
+                return
+            }
+
+            if (!ehTelaCheia(atual, dm)) {
+                salvas[id] = atual
+                redimensionar(id, intArrayOf(0, 0, dm.widthPixels, dm.heightPixels))
+                return
+            }
+
+            val alvo = salvas[id] ?: janelaPadrao(dm)
+            redimensionar(id, alvo)
+            Thread.sleep(300)
+            var depois = limites(id)
+            if (depois != null && !ehTelaCheia(depois, dm)) return
+
+            // o app estava em tela cheia de verdade: pede o modo janela ao Android
+            val comp = c.packageManager.getLaunchIntentForPackage(pkg)
+                ?.component?.flattenToShortString()
+            if (comp != null) {
+                Atalhos.rodar("am start -n " + comp + " --windowingMode 5 -f 0x10000000 2>&1")
+                Thread.sleep(500)
+                redimensionar(id, alvo)
+                Thread.sleep(300)
+                depois = limites(id)
+                if (depois != null && !ehTelaCheia(depois, dm)) return
+            }
+
+            val agora = System.currentTimeMillis()
+            if (pacoteReabrir == pkg && agora - pedidoReabrir < 5000) {
+                pacoteReabrir = ""
+                Atalhos.rodar("am force-stop " + pkg)
+                Thread.sleep(700)
+                Atalhos.abrirJanela(c, pkg)
+            } else {
+                pacoteReabrir = pkg
+                pedidoReabrir = agora
+                Atalhos.aviso(c, "Aperte F11 de novo para reabrir em janela (o app reinicia)")
+            }
+        }
+    }
+
     private var wm: WindowManager? = null
     private val handler = Handler(Looper.getMainLooper())
     private val barras = HashMap<Int, MBarra>()
     private val anteriores = HashMap<Int, IntArray>()
-    private val conhecidas = HashSet<Int>()
     private var homePkg: String? = null
     private var largura = 0
     private var altura = 0
@@ -226,13 +357,17 @@ class MolduraService : Service() {
     }
 
     private fun solicitarResize(id: Int, l: Int, t: Int, r: Int, b: Int) {
+        ultMudanca = System.currentTimeMillis()
         synchronized(pend) { pend[id] = intArrayOf(l, t, r, b) }
         worker?.post {
             val p = synchronized(pend) { pend.remove(id) }
             if (p != null) {
-                Atalhos.rodar(
-                    "am task resize " + id + " " + p[0] + " " + p[1] + " " + p[2] + " " + p[3] + " 2>&1"
-                )
+                redimensionar(id, p)
+                // a barra anda junto com a janela, sem se soltar dela
+                handler.post {
+                    val barra = barras[id]
+                    if (barra != null) moverBarra(barra, p[0], p[1], p[2] - p[0])
+                }
             }
         }
     }
@@ -255,8 +390,8 @@ class MolduraService : Service() {
             val b = g[6].toInt()
             val w = r - l
             val h = b - t
-            val grande = w >= largura * 0.95 && h >= altura * 0.9
-            if (grande && !conhecidas.contains(id)) continue
+            // tela cheia não tem moldura
+            if (w >= largura * 0.92 && h >= altura * 0.85) continue
             if (w < dp(100) || h < dp(60)) continue
             out.add(MTarefa(id, pkg, l, t, r, b))
         }
@@ -279,9 +414,13 @@ class MolduraService : Service() {
                         continue
                     }
                     if (Atalhos.shizukuOk()) {
+                        val inicio = System.currentTimeMillis()
                         val s = Atalhos.rodar("am stack list 2>&1")
                         val lista = interpretar(s)
-                        handler.post { if (moldAtiva) sincronizar(lista) }
+                        handler.post {
+                            // descarta leitura feita antes da última mudança
+                            if (moldAtiva && inicio >= ultMudanca) sincronizar(lista)
+                        }
                         if (primeiraLeitura) {
                             primeiraLeitura = false
                             if (!s.contains("taskId=")) {
@@ -299,7 +438,7 @@ class MolduraService : Service() {
                 } catch (e: Throwable) {
                 }
                 try {
-                    Thread.sleep(200)
+                    Thread.sleep(100)
                 } catch (e: Throwable) {
                 }
             }
@@ -319,15 +458,13 @@ class MolduraService : Service() {
         for (id in barras.keys.toList()) {
             if (!ids.contains(id)) removerBarra(id)
         }
-        if (conhecidas.size > 200) conhecidas.clear()
         for (t in lista) {
             val b = barras[t.id]
             if (b == null) {
-                conhecidas.add(t.id)
                 criarBarra(t)
             } else {
                 if (b.arrastando && agora - b.ultMov > 3000) b.arrastando = false
-                if (!b.arrastando && agora >= b.ignoraAte) atualizarBarra(b, t)
+                if (!b.arrastando) atualizarBarra(b, t)
             }
         }
     }
@@ -364,7 +501,6 @@ class MolduraService : Service() {
             wm?.updateViewLayout(b.view, b.lp)
         } catch (e: Throwable) {
         }
-        b.ignoraAte = System.currentTimeMillis() + 2000
     }
 
     private fun alturaTarefa(b: MBarra): Int {
@@ -373,16 +509,9 @@ class MolduraService : Service() {
 
     private fun maximizar(b: MBarra) {
         val id = b.tarefa.id
-        val ant = anteriores[id]
-        if (ant == null) {
-            anteriores[id] = intArrayOf(b.lp.x, b.lp.y, b.lp.x + b.lp.width, b.lp.y + alturaTarefa(b))
-            solicitarResize(id, 0, 0, largura, altura)
-            moverBarra(b, 0, 0, largura)
-        } else {
-            anteriores.remove(id)
-            solicitarResize(id, ant[0], ant[1], ant[2], ant[3])
-            moverBarra(b, ant[0], ant[1], ant[2] - ant[0])
-        }
+        salvas[id] = intArrayOf(b.lp.x, b.lp.y, b.lp.x + b.lp.width, b.lp.y + alturaTarefa(b))
+        solicitarResize(id, 0, 0, largura, altura)
+        removerBarra(id)
     }
 
     private fun minimizar(b: MBarra) {
@@ -435,7 +564,7 @@ class MolduraService : Service() {
 
         val lp = WindowManager.LayoutParams(
             t.r - t.l,
-            dp(32),
+            dp(42),
             overlayTipo(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -445,8 +574,9 @@ class MolduraService : Service() {
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = t.l
         lp.y = maxOf(0, t.t)
+        usarTelaToda(lp)
 
-        val b = MBarra(t.id, v, lp, t, false, 0L, 0L)
+        val b = MBarra(t.id, v, lp, t, false, 0L)
 
         val titulo = TextView(this)
         titulo.text = Atalhos.nomeDe(this, t.pkg)
@@ -469,14 +599,16 @@ class MolduraService : Service() {
         }
     }
 
-    private fun enviarPosicao(b: MBarra) {
-        solicitarResize(
-            b.tarefa.id,
-            b.lp.x,
-            b.lp.y,
-            b.lp.x + b.lp.width,
-            b.lp.y + alturaTarefa(b)
-        )
+    // faz a posição do overlay bater com a da janela (faixa da câmera)
+    private fun usarTelaToda(lp: WindowManager.LayoutParams) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            lp.setFitInsetsTypes(0)
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
     }
 
     private fun arrastar(alvo: View, b: MBarra) {
@@ -484,9 +616,10 @@ class MolduraService : Service() {
         var sy = 0
         var dx = 0f
         var dy = 0f
-        var ultEnvio = 0L
         alvo.setOnTouchListener { _, e ->
             val agora = System.currentTimeMillis()
+            val nx = sx + (e.rawX - dx).toInt()
+            val ny = maxOf(0, sy + (e.rawY - dy).toInt())
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     sx = b.lp.x
@@ -496,24 +629,12 @@ class MolduraService : Service() {
                     b.arrastando = true
                     b.ultMov = agora
                 }
-                MotionEvent.ACTION_MOVE -> {
-                    b.lp.x = sx + (e.rawX - dx).toInt()
-                    b.lp.y = maxOf(0, sy + (e.rawY - dy).toInt())
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                    b.arrastando = e.actionMasked == MotionEvent.ACTION_MOVE
                     b.ultMov = agora
-                    try {
-                        wm?.updateViewLayout(b.view, b.lp)
-                    } catch (x: Throwable) {
-                    }
-                    if (agora - ultEnvio > 120) {
-                        ultEnvio = agora
-                        enviarPosicao(b)
-                    }
+                    solicitarResize(b.tarefa.id, nx, ny, nx + b.lp.width, ny + alturaTarefa(b))
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    b.arrastando = false
-                    b.ignoraAte = agora + 2000
-                    enviarPosicao(b)
-                }
+                MotionEvent.ACTION_CANCEL -> b.arrastando = false
             }
             true
         }
