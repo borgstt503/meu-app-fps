@@ -89,6 +89,11 @@ private class CaptureView(c: Context, val dono: MolduraService) : View(c) {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (dono.aoTecla(keyCode)) return true
+        // alguns mouses mandam os botões laterais como tecla
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_FORWARD) {
+            dono.botaoLateral(keyCode == KeyEvent.KEYCODE_BACK)
+            return true
+        }
         return super.onKeyDown(keyCode, event)
     }
 }
@@ -321,9 +326,6 @@ class MolduraService : Service() {
             Atalhos.aviso(this, "Detector: ligue o 'Sent atalhos' na Acessibilidade")
             return false
         }
-        var janelas = 0
-        val itens = intArrayOf(0)
-        var app = "nenhum"
         try {
             val info = acess.serviceInfo
             val flag = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -336,22 +338,12 @@ class MolduraService : Service() {
                 val area = Rect()
                 janela.getBoundsInScreen(area)
                 if (!area.contains(x, y)) continue
-                janelas++
                 val raiz = janela.root ?: continue
-                val vistos = intArrayOf(0)
-                val achou = procurar(raiz, x, y, vistos)
-                itens[0] += vistos[0]
-                if (achou) return true
-                if (janela.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
-                    app = raiz.packageName?.toString() ?: "?"
-                    break
-                }
+                if (procurar(raiz, x, y, intArrayOf(0))) return true
+                if (janela.type == AccessibilityWindowInfo.TYPE_APPLICATION) return false
             }
         } catch (e: Throwable) {
-            app = "erro " + e.javaClass.simpleName
         }
-        // aviso de teste: mostra o que o detector enxergou
-        Atalhos.aviso(this, "Detector: janelas " + janelas + ", itens " + itens[0] + ", app " + app)
         return false
     }
 
@@ -467,7 +459,18 @@ class MolduraService : Service() {
             return START_NOT_STICKY
         }
         if (mold) iniciarMoldura() else pararMoldura()
-        if (cur) iniciarCursor() else pararCursor()
+        if (cur) {
+            if (!pausado) iniciarCursor()
+            if (!vigiandoApp) {
+                vigiandoApp = true
+                handler.post(vigiaApp)
+            }
+        } else {
+            vigiandoApp = false
+            pausado = false
+            handler.removeCallbacks(vigiaApp)
+            pararCursor()
+        }
         if (!mold && !cur) {
             stopSelf()
             return START_NOT_STICKY
@@ -582,16 +585,7 @@ class MolduraService : Service() {
                             // descarta leitura feita antes da última mudança
                             if (moldAtiva && inicio >= ultMudanca) sincronizar(lista)
                         }
-                        if (primeiraLeitura) {
-                            primeiraLeitura = false
-                            if (!s.contains("taskId=")) {
-                                Atalhos.aviso(this, "Moldura: não entendi a lista de janelas: " + s.take(90))
-                            } else if (lista.isEmpty()) {
-                                Atalhos.aviso(this, "Moldura ligada: nenhuma janela livre agora. Abra um app em janela.")
-                            } else {
-                                Atalhos.aviso(this, "Moldura ligada: " + lista.size + " janela(s) livre(s)")
-                            }
-                        }
+                        primeiraLeitura = false
                     } else if (primeiraLeitura) {
                         primeiraLeitura = false
                         Atalhos.aviso(this, "Moldura: ligue o Shizuku e autorize o app")
@@ -633,7 +627,7 @@ class MolduraService : Service() {
     private fun atualizarBarra(b: MBarra, t: MTarefa) {
         b.tarefa = t
         val nl = t.l
-        val nt = maxOf(0, t.t)
+        val nt = topoBarra(t.t)
         val nw = t.r - t.l
         if (b.lp.x != nl || b.lp.y != nt || b.lp.width != nw) {
             b.lp.x = nl
@@ -656,12 +650,21 @@ class MolduraService : Service() {
 
     private fun moverBarra(b: MBarra, l: Int, t: Int, w: Int) {
         b.lp.x = l
-        b.lp.y = maxOf(0, t)
+        b.lp.y = topoBarra(t)
         b.lp.width = w
         try {
             wm?.updateViewLayout(b.view, b.lp)
         } catch (e: Throwable) {
         }
+    }
+
+    private fun alturaBarra(): Int {
+        return dp(24)
+    }
+
+    // a barra fica acima da janela, para não tampar o conteúdo
+    private fun topoBarra(t: Int): Int {
+        return maxOf(0, t - alturaBarra())
     }
 
     private fun alturaTarefa(b: MBarra): Int {
@@ -682,7 +685,7 @@ class MolduraService : Service() {
         val id = b.tarefa.id
         val ant = anteriores[id]
         if (ant == null) {
-            anteriores[id] = intArrayOf(b.lp.x, b.lp.y, b.lp.x + b.lp.width, b.lp.y + alturaTarefa(b))
+            anteriores[id] = intArrayOf(b.lp.x, b.tarefa.t, b.lp.x + b.lp.width, b.tarefa.b)
             val l = largura - dp(320)
             val tp = altura - dp(240)
             solicitarResize(id, l, tp, largura - dp(10), altura - dp(10))
@@ -703,7 +706,7 @@ class MolduraService : Service() {
         val v = TextView(this)
         v.text = txt
         v.setTextColor(cor)
-        v.textSize = 15f
+        v.textSize = 12f
         v.gravity = Gravity.CENTER
         v.setPadding(dp(11), 0, dp(11), 0)
         v.layoutParams = LinearLayout.LayoutParams(
@@ -728,7 +731,7 @@ class MolduraService : Service() {
 
         val lp = WindowManager.LayoutParams(
             t.r - t.l,
-            dp(42),
+            alturaBarra(),
             overlayTipo(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -737,7 +740,7 @@ class MolduraService : Service() {
         )
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = t.l
-        lp.y = maxOf(0, t.t)
+        lp.y = topoBarra(t.t)
         usarTelaToda(lp)
 
         val b = MBarra(t.id, v, lp, t, false, 0L)
@@ -745,7 +748,7 @@ class MolduraService : Service() {
         val titulo = TextView(this)
         titulo.text = Atalhos.nomeDe(this, t.pkg)
         titulo.setTextColor(Color.WHITE)
-        titulo.textSize = 12f
+        titulo.textSize = 11f
         titulo.maxLines = 1
         titulo.gravity = Gravity.CENTER_VERTICAL
         titulo.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
@@ -759,6 +762,7 @@ class MolduraService : Service() {
         try {
             wm?.addView(v, lp)
             barras[t.id] = b
+            cursorPorCima()
         } catch (e: Throwable) {
         }
     }
@@ -783,11 +787,11 @@ class MolduraService : Service() {
         alvo.setOnTouchListener { _, e ->
             val agora = System.currentTimeMillis()
             val nx = sx + (e.rawX - dx).toInt()
-            val ny = maxOf(0, sy + (e.rawY - dy).toInt())
+            val ny = maxOf(alturaBarra(), sy + (e.rawY - dy).toInt())
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     sx = b.lp.x
-                    sy = b.lp.y
+                    sy = b.tarefa.t
                     dx = e.rawX
                     dy = e.rawY
                     b.arrastando = true
@@ -807,7 +811,6 @@ class MolduraService : Service() {
     fun capturaMudou(tem: Boolean) {
         if (tem && !avisouCursor) {
             avisouCursor = true
-            Atalhos.aviso(this, "Cursor próprio ativo. Clique num campo para digitar. Esc desliga.")
         }
     }
 
@@ -846,7 +849,7 @@ class MolduraService : Service() {
             px = (px + dx * sens).toFloat().coerceIn(0f, (largura - 1).toFloat())
             py = (py + dy * sens).toFloat().coerceIn(0f, (altura - 1).toFloat())
             posicionar()
-            if (tocando) Toque.tocar(MotionEvent.ACTION_MOVE, px, py)
+            if (tocando) Toque.tocar(MotionEvent.ACTION_MOVE, px, py, cliqueMouse)
         }
         if (a == MotionEvent.ACTION_SCROLL) {
             val v = e.getAxisValue(MotionEvent.AXIS_VSCROLL)
@@ -862,6 +865,12 @@ class MolduraService : Service() {
         }
 
         val bs = e.buttonState
+        val voltar = (bs and MotionEvent.BUTTON_BACK) != 0
+        val avancar = (bs and MotionEvent.BUTTON_FORWARD) != 0
+        if (voltar && !voltarAnt) botaoLateral(true)
+        if (avancar && !avancarAnt) botaoLateral(false)
+        voltarAnt = voltar
+        avancarAnt = avancar
         val prim = (bs and MotionEvent.BUTTON_PRIMARY) != 0
         val sec = (bs and MotionEvent.BUTTON_SECONDARY) != 0
         val x = px.toInt()
@@ -876,18 +885,14 @@ class MolduraService : Service() {
         if (Toque.pronto || tocando) {
             if (prim && !primAnt) {
                 tocando = true
-                Toque.tocar(MotionEvent.ACTION_DOWN, px, py)
+                cliqueMouse = appDeArquivos()
+                Toque.tocar(MotionEvent.ACTION_DOWN, px, py, cliqueMouse)
             }
             if (!prim && primAnt && tocando) {
                 tocando = false
-                Toque.tocar(MotionEvent.ACTION_UP, px, py)
+                Toque.tocar(MotionEvent.ACTION_UP, px, py, cliqueMouse)
             }
-            if (sec && !secAnt && !tocando) {
-                val sx = px
-                val sy = py
-                Toque.tocar(MotionEvent.ACTION_DOWN, sx, sy)
-                handler.postDelayed({ Toque.tocar(MotionEvent.ACTION_UP, sx, sy) }, 600)
-            }
+            if (sec && !secAnt && !tocando) segurar()
             primAnt = prim
             secAnt = sec
             return true
@@ -915,9 +920,7 @@ class MolduraService : Service() {
                 )
             }
         }
-        if (sec && !secAnt) {
-            enviarCmd("input swipe " + x + " " + y + " " + x + " " + y + " 700")
-        }
+        if (sec && !secAnt) segurar()
         primAnt = prim
         secAnt = sec
         return true
@@ -952,6 +955,140 @@ class MolduraService : Service() {
                 posicionar()
             }
             handler.postDelayed(this, 700)
+        }
+    }
+
+    private fun cursorPorCima() {
+        val c = cursorView ?: return
+        try {
+            val lp = c.layoutParams
+            wm?.removeViewImmediate(c)
+            wm?.addView(c, lp)
+        } catch (e: Throwable) {
+        }
+    }
+
+    private var voltarAnt = false
+    private var avancarAnt = false
+
+    private var ultVoltar = 0L
+    private var ultSelecionar = 0L
+
+    // um botão lateral volta, o outro seleciona (toque longo no cursor)
+    fun botaoLateral(eVoltar: Boolean) {
+        val agora = System.currentTimeMillis()
+        if (eVoltar) {
+            // o mesmo clique pode chegar como botão e como tecla
+            if (agora - ultVoltar < 300) return
+            ultVoltar = agora
+            teclaNoApp(KeyEvent.KEYCODE_BACK)
+        } else {
+            if (agora - ultSelecionar < 800 || tocando) return
+            ultSelecionar = agora
+            segurar()
+        }
+    }
+
+    // segura o toque no cursor para abrir as opções (copiar, selecionar...)
+    private fun segurar() {
+        // respeita o tempo de "tocar e pressionar" configurado no celular
+        val tempo = android.view.ViewConfiguration.getLongPressTimeout() + 350L
+        val x = px
+        val y = py
+        if (Toque.pronto) {
+            Toque.tocar(MotionEvent.ACTION_DOWN, x, y)
+            handler.postDelayed({ Toque.tocar(MotionEvent.ACTION_UP, x, y) }, tempo)
+        } else {
+            val ix = x.toInt()
+            val iy = y.toInt()
+            enviarCmd("input swipe " + ix + " " + iy + " " + ix + " " + iy + " " + tempo)
+        }
+    }
+
+    // solta o foco, manda a tecla para o app e pega o mouse de volta
+    private fun teclaNoApp(codigo: Int) {
+        val cap = capView ?: return
+        if (digitando) return
+        val lp = cap.layoutParams as WindowManager.LayoutParams
+        lp.flags = (lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) and
+            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM.inv()
+        try {
+            cap.releasePointerCapture()
+            wm?.updateViewLayout(cap, lp)
+        } catch (e: Throwable) {
+        }
+        handler.postDelayed({
+            enviarCmd("input keyevent " + codigo)
+            worker?.post {
+                handler.postDelayed({
+                    if (capView === cap && !digitando) {
+                        lp.flags = (lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()) or
+                            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+                        try {
+                            wm?.updateViewLayout(cap, lp)
+                        } catch (e: Throwable) {
+                        }
+                    }
+                }, 150)
+            }
+        }, 150)
+    }
+
+    @Volatile
+    private var pacoteFrente = ""
+    private var pausado = false
+    private var vigiandoApp = false
+    private var cliqueMouse = false
+
+    // nesses apps o cursor do Sent sai da frente
+    private fun appBloqueado(pkg: String): Boolean {
+        if (pkg.startsWith("com.dts.freefire")) return true
+        val nome = Atalhos.nomeDe(this, pkg).lowercase()
+        return nome.contains("free fire") || nome.contains("panda mouse") ||
+            nome.contains("gg mouse")
+    }
+
+    private fun appDeArquivos(): Boolean {
+        val p = pacoteFrente
+        return p.contains("documentsui") || p.contains("filemanager") ||
+            p == "com.google.android.apps.nbu.files"
+    }
+
+    private val vigiaApp = object : Runnable {
+        override fun run() {
+            if (!Atalhos.getB(this@MolduraService, "cursor_cap", false)) {
+                vigiandoApp = false
+                pausado = false
+                return
+            }
+            val eu = this
+            worker?.post {
+                var pkg = ""
+                var bloquear = false
+                try {
+                    val linhas = Atalhos.rodar("dumpsys activity activities | grep ResumedActivity").lines()
+                    val linha = linhas.firstOrNull { it.contains("topResumedActivity") }
+                        ?: linhas.firstOrNull { it.contains("ResumedActivity") }
+                    pkg = linha?.let { Regex("\\su\\d+\\s+([\\w.]+)/").find(it) }?.groupValues?.get(1) ?: ""
+                    bloquear = pkg.isNotEmpty() && appBloqueado(pkg)
+                } catch (e: Throwable) {
+                }
+                handler.post {
+                    if (vigiandoApp && pkg.isNotEmpty() &&
+                        Atalhos.getB(this@MolduraService, "cursor_cap", false)
+                    ) {
+                        pacoteFrente = pkg
+                        if (bloquear && !pausado) {
+                            pausado = true
+                            pararCursor()
+                        } else if (!bloquear && pausado) {
+                            pausado = false
+                            iniciarCursor()
+                        }
+                    }
+                    handler.postDelayed(eu, 1500)
+                }
+            }
         }
     }
 
@@ -1022,15 +1159,6 @@ class MolduraService : Service() {
                 }
             }
         }, 400)
-
-        handler.postDelayed({
-            if (cursorView != null && capEventos == 0) {
-                Atalhos.aviso(
-                    this,
-                    "Cursor: o Android não deu a captura do mouse (outro app está com o foco). Feche o GG Mouse Pro e o Panda e tente de novo."
-                )
-            }
-        }, 4000)
     }
 
     private fun posicionar() {
@@ -1062,6 +1190,8 @@ class MolduraService : Service() {
     }
 
     override fun onDestroy() {
+        vigiandoApp = false
+        handler.removeCallbacks(vigiaApp)
         pararMoldura()
         pararCursor()
         try {
