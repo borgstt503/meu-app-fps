@@ -316,7 +316,14 @@ class MolduraService : Service() {
 
     // existe um campo de texto editável nesse ponto da tela?
     private fun campoEm(x: Int, y: Int): Boolean {
-        val acess = TeclaService.instancia ?: return false
+        val acess = TeclaService.instancia
+        if (acess == null) {
+            Atalhos.aviso(this, "Detector: ligue o 'Sent atalhos' na Acessibilidade")
+            return false
+        }
+        var janelas = 0
+        val itens = intArrayOf(0)
+        var app = "nenhum"
         try {
             val info = acess.serviceInfo
             val flag = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -329,12 +336,22 @@ class MolduraService : Service() {
                 val area = Rect()
                 janela.getBoundsInScreen(area)
                 if (!area.contains(x, y)) continue
+                janelas++
                 val raiz = janela.root ?: continue
-                if (procurar(raiz, x, y, intArrayOf(0))) return true
-                if (janela.type == AccessibilityWindowInfo.TYPE_APPLICATION) return false
+                val vistos = intArrayOf(0)
+                val achou = procurar(raiz, x, y, vistos)
+                itens[0] += vistos[0]
+                if (achou) return true
+                if (janela.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    app = raiz.packageName?.toString() ?: "?"
+                    break
+                }
             }
         } catch (e: Throwable) {
+            app = "erro " + e.javaClass.simpleName
         }
+        // aviso de teste: mostra o que o detector enxergou
+        Atalhos.aviso(this, "Detector: janelas " + janelas + ", itens " + itens[0] + ", app " + app)
         return false
     }
 
