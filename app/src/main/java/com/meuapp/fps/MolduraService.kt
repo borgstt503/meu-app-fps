@@ -79,9 +79,6 @@ class MolduraService : Service() {
 
     companion object {
 
-        // tamanho que a janela tinha antes de ir para tela cheia
-        private val salvas = java.util.concurrent.ConcurrentHashMap<Int, IntArray>()
-
         @Volatile
         private var ultMudanca = 0L
 
@@ -165,47 +162,64 @@ class MolduraService : Service() {
                 Atalhos.aviso(c, "Abra um app antes de apertar F11")
                 return
             }
-            val dm = telaReal(c)
-            val atual = limites(id)
-            if (atual == null) {
-                Atalhos.aviso(c, "Não achei a janela desse app")
-                return
+            val modo = modoDa(id)
+            val emJanela = if (modo != null) {
+                modo == "freeform"
+            } else {
+                val a = limites(id)
+                a != null && !ehTelaCheia(a, telaReal(c))
             }
+            trocarModo(c, pkg, id, !emJanela)
+        }
 
-            if (!ehTelaCheia(atual, dm)) {
-                salvas[id] = atual
-                redimensionar(id, intArrayOf(0, 0, dm.widthPixels, dm.heightPixels))
-                return
+        // lê no Android se a tarefa está em janela (freeform) ou tela cheia
+        private fun modoDa(id: Int): String? {
+            var modo: String? = null
+            for (ln in Atalhos.rodar("am stack list 2>&1").lines()) {
+                val m = Regex("mWindowingMode=([\\w-]+)").find(ln)
+                if (m != null) modo = m.groupValues[1]
+                if (ln.contains("taskId=" + id + ":")) return modo
             }
+            return null
+        }
 
-            val alvo = salvas[id] ?: janelaPadrao(dm)
-            redimensionar(id, alvo)
-            Thread.sleep(300)
-            var depois = limites(id)
-            if (depois != null && !ehTelaCheia(depois, dm)) return
-
-            // o app estava em tela cheia de verdade: pede o modo janela ao Android
+        private fun trocarModo(c: Context, pkg: String, id: Int, paraJanela: Boolean) {
             val comp = c.packageManager.getLaunchIntentForPackage(pkg)
                 ?.component?.flattenToShortString()
-            if (comp != null) {
-                Atalhos.rodar("am start -n " + comp + " --windowingMode 5 -f 0x10000000 2>&1")
-                Thread.sleep(500)
-                redimensionar(id, alvo)
-                Thread.sleep(300)
-                depois = limites(id)
-                if (depois != null && !ehTelaCheia(depois, dm)) return
+            if (comp == null) {
+                Atalhos.aviso(c, "Não consegui abrir esse app")
+                return
+            }
+            val numero = if (paraJanela) "5" else "1"
+            val abrir = "am start -n " + comp + " --windowingMode " + numero + " -f 0x10000000 2>&1"
+
+            // 1a tentativa: trocar sem fechar o app
+            ultMudanca = System.currentTimeMillis()
+            Atalhos.rodar(abrir)
+            Thread.sleep(600)
+            ultMudanca = System.currentTimeMillis()
+            val modo = modoDa(id)
+            if (modo != null && (modo == "freeform") == paraJanela) {
+                if (paraJanela) redimensionar(id, janelaPadrao(telaReal(c)))
+                return
             }
 
+            // o Android não trocou: precisa reabrir o app
             val agora = System.currentTimeMillis()
             if (pacoteReabrir == pkg && agora - pedidoReabrir < 5000) {
                 pacoteReabrir = ""
                 Atalhos.rodar("am force-stop " + pkg)
                 Thread.sleep(700)
-                Atalhos.abrirJanela(c, pkg)
+                if (paraJanela) {
+                    Atalhos.abrirJanela(c, pkg)
+                } else {
+                    Atalhos.rodar(abrir)
+                }
+                ultMudanca = System.currentTimeMillis()
             } else {
                 pacoteReabrir = pkg
                 pedidoReabrir = agora
-                Atalhos.aviso(c, "Aperte F11 de novo para reabrir em janela (o app reinicia)")
+                Atalhos.aviso(c, "Aperte de novo para trocar (o app vai reiniciar)")
             }
         }
     }
@@ -508,10 +522,13 @@ class MolduraService : Service() {
     }
 
     private fun maximizar(b: MBarra) {
+        if (!Atalhos.shizukuOk()) {
+            Atalhos.aviso(this, "Ligue o Shizuku e autorize o app")
+            return
+        }
         val id = b.tarefa.id
-        salvas[id] = intArrayOf(b.lp.x, b.lp.y, b.lp.x + b.lp.width, b.lp.y + alturaTarefa(b))
-        solicitarResize(id, 0, 0, largura, altura)
-        removerBarra(id)
+        val pkg = b.tarefa.pkg
+        worker?.post { trocarModo(this, pkg, id, false) }
     }
 
     private fun minimizar(b: MBarra) {
