@@ -42,13 +42,18 @@ private class MBarra(
     var ultMov: Long
 )
 
-private class CursorOverlayView(c: Context, val bmp: Bitmap) : View(c) {
+private class CursorOverlayView(c: Context, private var bmp: Bitmap) : View(c) {
     private var cx = 0f
     private var cy = 0f
 
     fun mover(x: Float, y: Float) {
         cx = x
         cy = y
+        invalidate()
+    }
+
+    fun trocar(novo: Bitmap) {
+        bmp = novo
         invalidate()
     }
 
@@ -359,13 +364,13 @@ class MolduraService : Service() {
     private fun conferirCampo(x: Int, y: Int) {
         handler.postDelayed({
             worker?.post {
-                if (campoEm(x, y)) handler.post { pausarParaDigitar() }
+                if (campoEm(x, y)) handler.post { pausarParaDigitar(x.toFloat(), y.toFloat()) }
             }
         }, 150)
     }
 
     // solta o mouse e o teclado para o app
-    private fun pausarParaDigitar() {
+    private fun pausarParaDigitar(x: Float, y: Float) {
         val cap = capView ?: return
         if (digitando) return
         val lp = cap.layoutParams as WindowManager.LayoutParams
@@ -379,6 +384,13 @@ class MolduraService : Service() {
         } catch (e: Throwable) {
         }
         cursorView?.visibility = View.INVISIBLE
+        // toca de novo no campo, agora que o app recebeu o foco
+        handler.postDelayed({
+            if (digitando && Toque.pronto) {
+                Toque.tocar(MotionEvent.ACTION_DOWN, x, y)
+                Toque.tocar(MotionEvent.ACTION_UP, x, y)
+            }
+        }, 400)
         handler.postDelayed(vigiaCampo, 1200)
     }
 
@@ -894,18 +906,52 @@ class MolduraService : Service() {
         return true
     }
 
+    private var marcaCursor = ""
+
+    // muda quando o estilo, tamanho, cor ou imagem do cursor mudam
+    private fun marcaAtual(): String {
+        return listOf(
+            Atalhos.getI(this, "cursor", 0),
+            Atalhos.getI(this, "ptr_tam", 1),
+            Atalhos.getI(this, "ptr_cor", 0),
+            Atalhos.getI(this, "tema", 0),
+            java.io.File(filesDir, "cursor.img").lastModified()
+        ).joinToString("|")
+    }
+
+    private val vigiaDesenho = object : Runnable {
+        override fun run() {
+            val view = cursorView as? CursorOverlayView ?: return
+            val marca = marcaAtual()
+            if (marca != marcaCursor) {
+                marcaCursor = marca
+                val novo = Aparencia.previa(this@MolduraService)
+                val h = Atalhos.hotspot(
+                    Atalhos.indiceCursor(this@MolduraService), novo.width.toFloat()
+                )
+                hotX = h.first
+                hotY = h.second
+                view.trocar(novo)
+                posicionar()
+            }
+            handler.postDelayed(this, 700)
+        }
+    }
+
     private fun iniciarCursor() {
         if (cursorView != null) return
 
+        marcaCursor = marcaAtual()
         val bmp = Aparencia.previa(this)
         val h = Atalhos.hotspot(Atalhos.indiceCursor(this), bmp.width.toFloat())
         hotX = h.first
         hotY = h.second
 
         val cap = CaptureView(this, this)
+        // 1x1: uma janela focada em tela cheia esconde os campos dos outros apps
         val lpc = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            1,
+            1,
             overlayTipo(),
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -949,6 +995,7 @@ class MolduraService : Service() {
             return
         }
         posicionar()
+        handler.postDelayed(vigiaDesenho, 700)
 
         handler.postDelayed({
             capView?.let {
@@ -979,6 +1026,7 @@ class MolduraService : Service() {
         digitando = false
         avisouCursor = false
         handler.removeCallbacks(vigiaCampo)
+        handler.removeCallbacks(vigiaDesenho)
         Toque.desligar()
         try {
             capView?.releasePointerCapture()
