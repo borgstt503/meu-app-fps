@@ -27,6 +27,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -40,6 +41,10 @@ class TeclaService : AccessibilityService() {
     companion object {
         @Volatile
         var instancia: TeclaService? = null
+
+        // app que está na frente agora
+        @Volatile
+        var topo = ""
     }
 
     private var wm: WindowManager? = null
@@ -96,6 +101,12 @@ class TeclaService : AccessibilityService() {
         return Atalhos.cartaoTema(this)
     }
 
+    // mostra a janela e deixa o cursor do Sent por cima dela
+    private fun adicionar(v: View, p: WindowManager.LayoutParams) {
+        wm?.addView(v, p)
+        MolduraService.subirCursor()
+    }
+
     fun acaoGlobal(a: Int) {
         performGlobalAction(a)
     }
@@ -106,14 +117,21 @@ class TeclaService : AccessibilityService() {
         atualizarBorda()
         handler.removeCallbacks(vigiaRun)
         handler.post(vigiaRun)
+        MolduraService.subirCursor()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            handler.removeCallbacks(vigiaRun)
+            handler.postDelayed(vigiaRun, 250)
+        }
+    }
 
     override fun onInterrupt() {}
 
     private fun vigiar() {
         val p = appNaFrente() ?: return
+        topo = p
         val atual = p == packageName
         if (atual != emSent) {
             emSent = atual
@@ -176,7 +194,7 @@ class TeclaService : AccessibilityService() {
             )
             p.gravity = Gravity.BOTTOM
             try {
-                wm?.addView(f, p)
+                adicionar(f, p)
                 faixa = f
             } catch (e: Throwable) {
             }
@@ -209,7 +227,7 @@ class TeclaService : AccessibilityService() {
             pa.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             pa.y = dp(2)
             try {
-                wm?.addView(area, pa)
+                adicionar(area, pa)
                 alca = area
             } catch (e: Throwable) {
             }
@@ -218,10 +236,15 @@ class TeclaService : AccessibilityService() {
 
     private fun appNaFrente(): String? {
         return try {
-            val r = rootInActiveWindow
-            val p = r?.packageName?.toString()
-            r?.recycle()
-            p
+            val apps = windows
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+            var p: String? = null
+            for (j in apps) {
+                p = j.root?.packageName?.toString()
+                if (p != null) break
+            }
+            p ?: rootInActiveWindow?.packageName?.toString()?.takeIf { it != packageName }
         } catch (e: Throwable) {
             null
         }
@@ -500,7 +523,7 @@ class TeclaService : AccessibilityService() {
         )
         params.gravity = Gravity.CENTER
 
-        wm?.addView(caixa, params)
+        adicionar(caixa, params)
         resolucao = caixa
         if (Atalhos.shizukuOk()) rodarRes("wm size")
     }
@@ -728,7 +751,7 @@ class TeclaService : AccessibilityService() {
                 false
             }
         }
-        wm?.addView(v, params)
+        adicionar(v, params)
         painel = v
     }
 
@@ -806,7 +829,7 @@ class TeclaService : AccessibilityService() {
         params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
         params.y = dp(70)
 
-        wm?.addView(linha, params)
+        adicionar(linha, params)
         controle = linha
     }
 
@@ -1000,7 +1023,7 @@ class TeclaService : AccessibilityService() {
         params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         params.y = dp(70)
 
-        wm?.addView(caixa, params)
+        adicionar(caixa, params)
         ferramentas = caixa
         agendarOcultar()
     }
@@ -1096,7 +1119,7 @@ class TeclaService : AccessibilityService() {
         params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         params.y = dp(70)
 
-        wm?.addView(caixa, params)
+        adicionar(caixa, params)
         iniciar = caixa
         agendarOcultar()
     }
@@ -1147,7 +1170,7 @@ class TeclaService : AccessibilityService() {
             }
         }
 
-        wm?.addView(linha, params)
+        adicionar(linha, params)
         taskbar = linha
         agendarOcultar()
     }
@@ -1238,7 +1261,7 @@ class TeclaService : AccessibilityService() {
         params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
         params.y = dp(10)
 
-        wm?.addView(linha, params)
+        adicionar(linha, params)
         barra = linha
     }
 
