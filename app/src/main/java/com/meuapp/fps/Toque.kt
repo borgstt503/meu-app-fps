@@ -74,11 +74,39 @@ class ToqueService : Binder() {
         } else {
             MotionEvent.BUTTON_PRIMARY
         }
+        if (acao == MotionEvent.ACTION_DOWN) {
+            // o navegador precisa saber que o mouse chegou ali antes do clique
+            enviar(mouseEv(agora, MotionEvent.ACTION_HOVER_MOVE, p, c, 0, false))
+            enviar(mouseEv(agora, acao, p, c, botao, false))
+            enviar(mouseEv(agora, MotionEvent.ACTION_BUTTON_PRESS, p, c, botao, true))
+            return
+        }
+        if (acao == MotionEvent.ACTION_UP || acao == MotionEvent.ACTION_CANCEL) {
+            enviar(mouseEv(agora, MotionEvent.ACTION_BUTTON_RELEASE, p, c, 0, true))
+            enviar(mouseEv(agora, acao, p, c, 0, false))
+            return
+        }
+        enviar(mouseEv(agora, acao, p, c, botao, false))
+    }
+
+    private fun mouseEv(
+        t: Long, acao: Int,
+        p: MotionEvent.PointerProperties, c: MotionEvent.PointerCoords,
+        botao: Int, comBotao: Boolean
+    ): MotionEvent {
         val e = MotionEvent.obtain(
-            inicio, agora, acao, 1, arrayOf(p), arrayOf(c),
+            inicio, t, acao, 1, arrayOf(p), arrayOf(c),
             0, botao, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0
         )
-        enviar(e)
+        if (comBotao) {
+            try {
+                MotionEvent::class.java
+                    .getMethod("setActionButton", Int::class.javaPrimitiveType)
+                    .invoke(e, MotionEvent.BUTTON_PRIMARY)
+            } catch (x: Throwable) {
+            }
+        }
+        return e
     }
 
     // botão direito igual ao do ponteiro do Android
@@ -166,7 +194,7 @@ object Toque {
         try {
             val a = Shizuku.UserServiceArgs(
                 ComponentName(c.packageName, ToqueService::class.java.name)
-            ).daemon(false).processNameSuffix("toque").version(4)
+            ).daemon(false).processNameSuffix("toque").version(5)
             args = a
             Shizuku.bindUserService(a, conexao)
         } catch (e: Throwable) {
