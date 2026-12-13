@@ -10,7 +10,12 @@ import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
 import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
@@ -45,6 +50,103 @@ private class ItemMenu(val texto: String, val acao: () -> Unit)
 class DesktopActivity : Activity() {
 
     private val pedirFundo = 7
+    private val pedirVideo = 8
+    private var videoView: TextureView? = null
+    private var player: MediaPlayer? = null
+
+    private fun arquivoVideo(): java.io.File {
+        return java.io.File(filesDir, "fundo_anim.mp4")
+    }
+
+    private fun escolherVideo() {
+        val i = Intent(Intent.ACTION_GET_CONTENT)
+        i.type = "video/*"
+        startActivityForResult(i, pedirVideo)
+    }
+
+    // vídeo em loop, sem som, preenchendo a tela
+    private fun iniciarVideo() {
+        pararVideo()
+        if (!Atalhos.getB(this, "fundo_anim", false) || !arquivoVideo().exists()) return
+        val r = raiz ?: return
+        val tv = TextureView(this)
+        videoView = tv
+        r.addView(tv, 0, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                try {
+                    val mp = MediaPlayer()
+                    mp.setDataSource(arquivoVideo().path)
+                    mp.setSurface(Surface(st))
+                    mp.isLooping = true
+                    mp.setVolume(0f, 0f)
+                    mp.setOnVideoSizeChangedListener { _, vw, vh -> preencher(tv, vw, vh) }
+                    mp.setOnPreparedListener { it.start() }
+                    mp.prepareAsync()
+                    player = mp
+                } catch (e: Throwable) {
+                    Toast.makeText(this@DesktopActivity, "Não consegui tocar o vídeo", Toast.LENGTH_LONG).show()
+                }
+            }
+
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+        }
+    }
+
+    private fun preencher(tv: TextureView, vw: Int, vh: Int) {
+        if (vw == 0 || vh == 0 || tv.width == 0 || tv.height == 0) return
+        val va = vw.toFloat() / vh
+        val ta = tv.width.toFloat() / tv.height
+        val m = Matrix()
+        if (va > ta) m.setScale(va / ta, 1f, tv.width / 2f, tv.height / 2f)
+        else m.setScale(1f, ta / va, tv.width / 2f, tv.height / 2f)
+        tv.setTransform(m)
+    }
+
+    private fun pararVideo() {
+        try {
+            player?.release()
+        } catch (e: Throwable) {
+        }
+        player = null
+        videoView?.let { raiz?.removeView(it) }
+        videoView = null
+    }
+
+    private fun menuFundoAnimado() {
+        val ops = listOf(
+            "Escolher vídeo do celular",
+            "Parar fundo animado",
+            "Baixar fundos animados (site)"
+        )
+        Atalhos.escolher(this, "Fundo animado", ops) { i ->
+            when (i) {
+                0 -> escolherVideo()
+                1 -> {
+                    Atalhos.setB(this, "fundo_anim", false)
+                    pararVideo()
+                }
+                else -> Atalhos.escolher(
+                    this, "Sites de fundos animados",
+                    listOf("MoeWalls (fundos animados para PC)", "Pixabay (vídeos em loop, grátis)")
+                ) { j ->
+                    val url = if (j == 0) "https://moewalls.com"
+                    else "https://pixabay.com/videos/search/loop%20background/"
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (e: Throwable) {
+                        Toast.makeText(this, "Não achei um navegador", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
     private var raiz: FrameLayout? = null
     private var menuIniciar: LinearLayout? = null
     private var menuBandeja: LinearLayout? = null
@@ -261,9 +363,34 @@ class DesktopActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pedirVideo && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            Toast.makeText(this, "Copiando o vídeo...", Toast.LENGTH_SHORT).show()
+            Thread {
+                val ok = try {
+                    contentResolver.openInputStream(uri)?.use { e ->
+                        arquivoVideo().outputStream().use { e.copyTo(it) }
+                    }
+                    true
+                } catch (e: Throwable) {
+                    false
+                }
+                runOnUiThread {
+                    if (ok) {
+                        Atalhos.setB(this, "fundo_anim", true)
+                        iniciarVideo()
+                    } else {
+                        Toast.makeText(this, "Erro ao copiar o vídeo", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }.start()
+            return
+        }
         if (requestCode == pedirFundo && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             if (Atalhos.salvarFundo(this, uri)) {
+                Atalhos.setB(this, "fundo_anim", false)
+                pararVideo()
                 aplicarFundo()
             } else {
                 Toast.makeText(this, "Erro ao trocar o fundo", Toast.LENGTH_SHORT).show()
@@ -273,6 +400,8 @@ class DesktopActivity : Activity() {
 
     private fun fundoPadrao() {
         Atalhos.apagarFundo(this)
+        Atalhos.setB(this, "fundo_anim", false)
+        pararVideo()
         aplicarFundo()
     }
 
@@ -432,6 +561,7 @@ class DesktopActivity : Activity() {
         val a = areaView ?: return
         val itens = listOf(
             ItemMenu("Trocar plano de fundo") { escolherFundo() },
+            ItemMenu("Fundo animado") { menuFundoAnimado() },
             ItemMenu("Fundo padrão") { fundoPadrao() },
             ItemMenu("Cor do tema: " + Atalhos.nomesTema[Atalhos.indiceTema(this)]) { escolherTema() },
             ItemMenu("Gerenciador de tarefas") { abrirTela(GerenciadorActivity::class.java) },
@@ -801,6 +931,7 @@ class DesktopActivity : Activity() {
                         }
                     },
                     linhaCfg("Trocar fundo", null) { escolherFundo() },
+                    linhaCfg("Fundo animado", null) { menuFundoAnimado() },
                     linhaCfg("Fundo padrão", null) { fundoPadrao() }
                 )
             )
@@ -957,12 +1088,18 @@ class DesktopActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
+    override fun onPause() {
+        pararVideo()
+        super.onPause()
+    }
+
     override fun onBackPressed() {
         fecharMenus()
     }
 
     override fun onResume() {
         super.onResume()
+        if (videoView == null) iniciarVideo()
         carregarApps()
         preencherGrade(campoBusca?.text?.toString() ?: "")
         atualizarBateria()
