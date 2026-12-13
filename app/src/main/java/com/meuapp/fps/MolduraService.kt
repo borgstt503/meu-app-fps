@@ -650,7 +650,8 @@ class MolduraService : Service() {
         val nl = t.l
         val nt = topoBarra(t.t)
         val nw = t.r - t.l
-        if (b.lp.x != nl || b.lp.y != nt || b.lp.width != nw) {
+        if (b.lp.x != nl || b.lp.y != nt || b.lp.width != nw || b.lp.height != alturaLegenda()) {
+            b.lp.height = alturaLegenda()
             b.lp.x = nl
             b.lp.y = nt
             b.lp.width = nw
@@ -772,7 +773,7 @@ class MolduraService : Service() {
         val b = MBarra(t.id, v, lp, t, false, 0L)
 
         val titulo = TextView(this)
-        titulo.text = Atalhos.nomeDe(this, t.pkg)
+        titulo.text = Atalhos.nomeDe(this, t.pkg) + "   v1.2"
         titulo.setTextColor(Color.WHITE)
         titulo.textSize = 12f
         titulo.maxLines = 1
