@@ -683,9 +683,14 @@ class MolduraService : Service() {
         return dp(24)
     }
 
-    // a barra fica acima da janela, para não tampar o conteúdo
+    // o Android põe uma barra cinza própria no topo da janela livre; a nossa cobre ela
+    private fun alturaLegenda(): Int {
+        return dp(42)
+    }
+
+    // a barra fica em cima da barra cinza do Android, no topo da janela
     private fun topoBarra(t: Int): Int {
-        return maxOf(0, t - alturaBarra())
+        return maxOf(0, t)
     }
 
     private fun alturaTarefa(b: MBarra): Int {
@@ -752,7 +757,7 @@ class MolduraService : Service() {
 
         val lp = WindowManager.LayoutParams(
             t.r - t.l,
-            alturaBarra(),
+            alturaLegenda(),
             overlayTipo(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -769,7 +774,7 @@ class MolduraService : Service() {
         val titulo = TextView(this)
         titulo.text = Atalhos.nomeDe(this, t.pkg)
         titulo.setTextColor(Color.WHITE)
-        titulo.textSize = 11f
+        titulo.textSize = 12f
         titulo.maxLines = 1
         titulo.gravity = Gravity.CENTER_VERTICAL
         titulo.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
