@@ -98,6 +98,9 @@ private class CaptureView(c: Context, val dono: MolduraService) : View(c) {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (dono.aoTecla(keyCode)) return true
+        if (event != null && !event.isCtrlPressed && !event.isAltPressed &&
+            dono.repassarTecla(keyCode)
+        ) return true
         // alguns mouses mandam os botões laterais como tecla
         if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_FORWARD) {
             dono.botaoLateral(keyCode == KeyEvent.KEYCODE_BACK)
@@ -826,6 +829,26 @@ class MolduraService : Service() {
         }
     }
 
+    // teclas que o app da frente precisa receber (vídeo, páginas, jogos)
+    fun repassarTecla(k: Int): Boolean {
+        val vale = k in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER ||
+            k == KeyEvent.KEYCODE_SPACE || k == KeyEvent.KEYCODE_ENTER ||
+            k == KeyEvent.KEYCODE_TAB || k == KeyEvent.KEYCODE_PAGE_UP ||
+            k == KeyEvent.KEYCODE_PAGE_DOWN || k == KeyEvent.KEYCODE_MOVE_HOME ||
+            k == KeyEvent.KEYCODE_MOVE_END || k == KeyEvent.KEYCODE_DEL ||
+            k in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z ||
+            k in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 ||
+            (k >= KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && k <= KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+        if (!vale) return false
+        val agora = System.currentTimeMillis()
+        if (agora - ultTecla < 120) return true
+        ultTecla = agora
+        teclaNoApp(k)
+        return true
+    }
+
+    private var ultTecla = 0L
+
     fun capturaMudou(tem: Boolean) {
         if (tem && !avisouCursor) {
             avisouCursor = true
@@ -947,7 +970,7 @@ class MolduraService : Service() {
     }
 
     private fun telaDeDedo(): Boolean {
-        val p = TeclaService.topo
+        val p = TeclaService.instancia?.pacoteAgora() ?: TeclaService.topo
         return p.contains("launcher") || p.contains("quickstep") || p == "com.android.systemui"
     }
 
