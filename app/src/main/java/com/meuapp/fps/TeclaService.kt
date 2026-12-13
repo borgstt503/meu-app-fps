@@ -107,6 +107,12 @@ class TeclaService : AccessibilityService() {
         MolduraService.subirCursor()
     }
 
+    fun pacoteAgora(): String {
+        val p = appNaFrente() ?: return topo
+        topo = p
+        return p
+    }
+
     fun acaoGlobal(a: Int) {
         performGlobalAction(a)
     }
