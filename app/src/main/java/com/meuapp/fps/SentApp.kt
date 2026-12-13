@@ -12,6 +12,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
 import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
@@ -72,6 +77,72 @@ private class FundoBlur(
 }
 
 private class Orig(val d: Drawable?)
+
+// vídeo de fundo atrás das telas de configuração
+object VideoFundo {
+
+    private val players = java.util.WeakHashMap<Activity, MediaPlayer>()
+
+    fun parar(a: Activity) {
+        try {
+            players.remove(a)?.release()
+        } catch (e: Throwable) {
+        }
+        val content = a.findViewById<ViewGroup>(android.R.id.content) ?: return
+        content.findViewWithTag<View>("sent_video")?.let { content.removeView(it) }
+    }
+
+    fun ligar(a: Activity, content: ViewGroup) {
+        if (content.findViewWithTag<View>("sent_video") != null && players[a] != null) return
+        parar(a)
+        val arq = File(a.filesDir, "fundo_anim.mp4")
+        if (!arq.exists()) return
+        val tv = TextureView(a)
+        tv.tag = "sent_video"
+        content.addView(
+            tv, 0,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                try {
+                    val mp = MediaPlayer()
+                    mp.setDataSource(arq.path)
+                    mp.setSurface(Surface(st))
+                    mp.isLooping = true
+                    mp.setVolume(0f, 0f)
+                    mp.setOnVideoSizeChangedListener { _, vw, vh -> preencher(tv, vw, vh) }
+                    mp.setOnPreparedListener { it.start() }
+                    mp.setOnErrorListener { _, _, _ -> true }
+                    mp.prepareAsync()
+                    players[a] = mp
+                } catch (e: Throwable) {
+                }
+            }
+
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+        }
+    }
+
+    private fun preencher(tv: TextureView, vw: Int, vh: Int) {
+        if (vw == 0 || vh == 0 || tv.width == 0 || tv.height == 0) return
+        val va = vw.toFloat() / vh
+        val ta = tv.width.toFloat() / tv.height
+        val m = Matrix()
+        if (va > ta) {
+            m.setScale(va / ta, 1f, tv.width / 2f, tv.height / 2f)
+        } else {
+            m.setScale(1f, ta / va, tv.width / 2f, tv.height / 2f)
+        }
+        tv.setTransform(m)
+    }
+}
 
 object Aparencia {
 
@@ -208,6 +279,14 @@ object Aparencia {
             o = Orig(root.background)
             root.tag = o
         }
+        val anim = Atalhos.getB(a, "fundo_anim", false) &&
+            File(a.filesDir, "fundo_anim.mp4").exists() && op < 100
+        if (anim) {
+            root.background = ColorDrawable(Atalhos.comAlfa(Atalhos.fundoTema(a), op * 255 / 100))
+            VideoFundo.ligar(a, content)
+            return
+        }
+        VideoFundo.parar(a)
         if (op >= 100 && blur == 0) {
             root.background = o.d
             return
@@ -366,7 +445,9 @@ class SentApp : Application() {
                 PrimeiraVez.mostrar(a)
             }
 
-            override fun onActivityPaused(a: Activity) {}
+            override fun onActivityPaused(a: Activity) {
+                VideoFundo.parar(a)
+            }
 
             override fun onActivityStopped(a: Activity) {}
 
