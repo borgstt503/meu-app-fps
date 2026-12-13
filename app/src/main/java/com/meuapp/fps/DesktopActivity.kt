@@ -84,6 +84,15 @@ class DesktopActivity : Activity() {
                     mp.setVolume(0f, 0f)
                     mp.setOnVideoSizeChangedListener { _, vw, vh -> preencher(tv, vw, vh) }
                     mp.setOnPreparedListener { it.start() }
+                    mp.setOnErrorListener { _, what, extra ->
+                        Toast.makeText(
+                            this@DesktopActivity,
+                            "O celular não consegue tocar esse vídeo (erro " + what + "/" + extra +
+                                "). Baixe uma versão menor (720p ou 1080p, mp4)",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        true
+                    }
                     mp.prepareAsync()
                     player = mp
                 } catch (e: Throwable) {
