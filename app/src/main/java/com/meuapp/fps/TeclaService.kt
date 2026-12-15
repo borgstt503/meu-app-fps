@@ -53,6 +53,35 @@ class TeclaService : AccessibilityService() {
         @Volatile
         var ultClasse = ""
 
+        // esconde ou mostra a barra de navegação (triângulo, bolinha, quadrado) de vez
+        fun alternarNavegacao(c: android.content.Context) {
+            val app = c.applicationContext
+            if (!Atalhos.shizukuOk()) {
+                Atalhos.aviso(app, "Ligue o Shizuku e autorize o app")
+                return
+            }
+            val ocultar = !Atalhos.getB(app, "nav_oculta", false)
+            Thread {
+                val pk = if (ocultar) "com.android.internal.systemui.navbar.gestural"
+                else "com.android.internal.systemui.navbar.threebutton"
+                val r = Atalhos.rodar("cmd overlay enable-exclusive --category " + pk + " 2>&1")
+                val erro = r.contains("Error", true) || r.contains("Exception", true) ||
+                    r.contains("Unknown", true)
+                Handler(Looper.getMainLooper()).post {
+                    if (erro) {
+                        Atalhos.aviso(app, "Não consegui mudar a barra de navegação")
+                    } else {
+                        Atalhos.setB(app, "nav_oculta", ocultar)
+                        Atalhos.aviso(
+                            app,
+                            if (ocultar) "Barra de navegação oculta (Shift+F1 mostra)"
+                            else "Barra de navegação ligada"
+                        )
+                    }
+                }
+            }.start()
+        }
+
         // recentes (ou a tela de outro launcher): aí vale o cursor do Android
         fun emRecentes(pk: String, cl: String): Boolean {
             if (pk == "com.meuapp.fps") return false
@@ -356,7 +385,7 @@ class TeclaService : AccessibilityService() {
 
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (k) {
-                KeyEvent.KEYCODE_F1 -> recentes()
+                KeyEvent.KEYCODE_F1 -> if (event.isShiftPressed) alternarNavegacao(this) else recentes()
                 KeyEvent.KEYCODE_F2 -> alternarControle()
                 KeyEvent.KEYCODE_F3 -> alternarTaskbar()
                 KeyEvent.KEYCODE_F4 -> alternarFixar()
