@@ -779,6 +779,24 @@ class MolduraService : Service() {
         return v
     }
 
+    // janela recém-aberta: dá um empurrãozinho no tamanho para o app se ajustar direito
+    private fun forcarAjuste(b: MBarra) {
+        handler.postDelayed({
+            val x = barras[b.id]
+            if (x != null && !x.arrastando) {
+                val t = x.tarefa
+                val l = t.l
+                val tp = t.t
+                val r = t.r
+                val bt = t.b
+                solicitarResize(b.id, l, tp, r + 2, bt + 2)
+                handler.postDelayed({
+                    if (barras[b.id] != null) solicitarResize(b.id, l, tp, r, bt)
+                }, 450)
+            }
+        }, 1200)
+    }
+
     private fun criarBarra(t: MTarefa) {
         val r = dp(10).toFloat()
         val fundo = GradientDrawable()
@@ -808,7 +826,7 @@ class MolduraService : Service() {
         val b = MBarra(t.id, v, lp, t, false, 0L)
 
         val titulo = TextView(this)
-        titulo.text = Atalhos.nomeDe(this, t.pkg) + "   v1.3"
+        titulo.text = Atalhos.nomeDe(this, t.pkg) + "   v1.4"
         titulo.setTextColor(Color.WHITE)
         titulo.textSize = 12f
         titulo.maxLines = 1
@@ -825,6 +843,7 @@ class MolduraService : Service() {
             wm?.addView(v, lp)
             barras[t.id] = b
             cursorPorCima()
+            forcarAjuste(b)
         } catch (e: Throwable) {
         }
     }
@@ -931,7 +950,7 @@ class MolduraService : Service() {
             px = (px + dx * sens).toFloat().coerceIn(0f, (largura - 1).toFloat())
             py = (py + dy * sens).toFloat().coerceIn(0f, (altura - 1).toFloat())
             posicionar()
-            if (tocando) Toque.tocar(MotionEvent.ACTION_MOVE, px, py, cliqueMouse)
+            if (tocando && !nosRecentes) Toque.tocar(MotionEvent.ACTION_MOVE, px, py, cliqueMouse)
         }
         if (a == MotionEvent.ACTION_SCROLL) {
             val v = e.getAxisValue(MotionEvent.AXIS_VSCROLL)
@@ -970,11 +989,22 @@ class MolduraService : Service() {
                 // clique de mouse: arrastar seleciona texto e clique duplo funciona.
                 // Na tela de recentes vai como dedo, para dar para arrastar o app
                 cliqueMouse = !telaDeDedo()
-                Toque.tocar(MotionEvent.ACTION_DOWN, px, py, cliqueMouse)
+                nosRecentes = !cliqueMouse
+                if (nosRecentes) {
+                    recX = px
+                    recY = py
+                } else {
+                    Toque.tocar(MotionEvent.ACTION_DOWN, px, py, cliqueMouse)
+                }
             }
             if (!prim && primAnt && tocando) {
                 tocando = false
-                Toque.tocar(MotionEvent.ACTION_UP, px, py, cliqueMouse)
+                if (nosRecentes) {
+                    nosRecentes = false
+                    soltarNosRecentes()
+                } else {
+                    Toque.tocar(MotionEvent.ACTION_UP, px, py, cliqueMouse)
+                }
             }
             if (sec && !secAnt && !tocando) Toque.direito(px, py)
             primAnt = prim
@@ -1008,6 +1038,29 @@ class MolduraService : Service() {
         primAnt = prim
         secAnt = sec
         return true
+    }
+
+    private var nosRecentes = false
+    private var recX = 0f
+    private var recY = 0f
+
+    // nos recentes o arrasto vira um gesto rápido de uma vez, que o Android aceita
+    private fun soltarNosRecentes() {
+        val dx = px - recX
+        val dy = py - recY
+        val dist = Math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        if (dist < dp(12)) {
+            Toque.tocar(MotionEvent.ACTION_DOWN, recX, recY, false)
+            Toque.tocar(MotionEvent.ACTION_UP, recX, recY, false)
+            return
+        }
+        val k = maxOf(1f, dp(220) / dist)
+        val fx = (recX + dx * k).coerceIn(0f, (largura - 1).toFloat())
+        val fy = (recY + dy * k).coerceIn(0f, (altura - 1).toFloat())
+        enviarCmd(
+            "input swipe " + recX.toInt() + " " + recY.toInt() + " " + fx.toInt() + " " +
+                fy.toInt() + " 140"
+        )
     }
 
     private fun telaDeDedo(): Boolean {
