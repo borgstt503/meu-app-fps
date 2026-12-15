@@ -117,6 +117,10 @@ class MolduraService : Service() {
         @Volatile
         private var ativo: MolduraService? = null
 
+        fun recentes(em: Boolean) {
+            ativo?.let { s -> s.handler.post { s.modoRecentes(em) } }
+        }
+
         fun temBarras(): Boolean {
             return ativo?.barras?.isNotEmpty() == true
         }
@@ -655,6 +659,35 @@ class MolduraService : Service() {
 
     private var ultSeguir = 0L
 
+    private var pausadoRecentes = false
+
+    private val sairRecentes = object : Runnable {
+        override fun run() {
+            if (!pausadoRecentes) return
+            if (TeclaService.emRecentes(TeclaService.ultPacote, TeclaService.ultClasse)) {
+                handler.postDelayed(this, 2000)
+            } else {
+                modoRecentes(false)
+            }
+        }
+    }
+
+    // nos recentes o cursor próprio sai e o do Android funciona
+    fun modoRecentes(em: Boolean) {
+        if (em) {
+            if (!pausadoRecentes && cursorView != null) {
+                pausadoRecentes = true
+                pararCursor()
+                handler.removeCallbacks(sairRecentes)
+                handler.postDelayed(sairRecentes, 2000)
+            }
+        } else if (pausadoRecentes) {
+            pausadoRecentes = false
+            handler.removeCallbacks(sairRecentes)
+            if (Atalhos.getB(this, "cursor_cap", false) && !pausado) iniciarCursor()
+        }
+    }
+
     // posição ao vivo vinda da acessibilidade (o am stack demora)
     fun seguir(lista: List<Pair<String, android.graphics.Rect>>) {
         val agora = System.currentTimeMillis()
@@ -779,29 +812,11 @@ class MolduraService : Service() {
         return v
     }
 
-    // janela recém-aberta: dá um empurrãozinho no tamanho para o app se ajustar direito
-    private fun forcarAjuste(b: MBarra) {
-        handler.postDelayed({
-            val x = barras[b.id]
-            if (x != null && !x.arrastando) {
-                val t = x.tarefa
-                val l = t.l
-                val tp = t.t
-                val r = t.r
-                val bt = t.b
-                solicitarResize(b.id, l, tp, r + 2, bt + 2)
-                handler.postDelayed({
-                    if (barras[b.id] != null) solicitarResize(b.id, l, tp, r, bt)
-                }, 450)
-            }
-        }, 1200)
-    }
-
     private fun criarBarra(t: MTarefa) {
         val r = dp(10).toFloat()
         val fundo = GradientDrawable()
-        fundo.setColor(Color.argb(0xF5, 0, 0, 0))
-        fundo.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        fundo.setColor(Color.BLACK)
+        fundo.cornerRadius = 0f
 
         val v = LinearLayout(this)
         v.orientation = LinearLayout.HORIZONTAL
@@ -811,7 +826,7 @@ class MolduraService : Service() {
 
         val lp = WindowManager.LayoutParams(
             t.r - t.l,
-            alturaLegenda(),
+            alturaLegenda() + 2,
             overlayTipo(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -826,7 +841,7 @@ class MolduraService : Service() {
         val b = MBarra(t.id, v, lp, t, false, 0L)
 
         val titulo = TextView(this)
-        titulo.text = Atalhos.nomeDe(this, t.pkg) + "   v1.4"
+        titulo.text = Atalhos.nomeDe(this, t.pkg)
         titulo.setTextColor(Color.WHITE)
         titulo.textSize = 12f
         titulo.maxLines = 1
@@ -843,7 +858,6 @@ class MolduraService : Service() {
             wm?.addView(v, lp)
             barras[t.id] = b
             cursorPorCima()
-            forcarAjuste(b)
         } catch (e: Throwable) {
         }
     }
@@ -1236,6 +1250,8 @@ class MolduraService : Service() {
                 } catch (e: Throwable) {
                 }
                 handler.post {
+                    // app em janela flutuante não tira o cursor
+                    if (bloquear && barras.values.any { it.tarefa.pkg == pkg }) bloquear = false
                     if (vigiandoApp && pkg.isNotEmpty() &&
                         Atalhos.getB(this@MolduraService, "cursor_cap", false)
                     ) {
