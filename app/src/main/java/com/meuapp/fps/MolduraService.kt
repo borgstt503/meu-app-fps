@@ -117,6 +117,14 @@ class MolduraService : Service() {
         @Volatile
         private var ativo: MolduraService? = null
 
+        fun temBarras(): Boolean {
+            return ativo?.barras?.isNotEmpty() == true
+        }
+
+        fun seguirJanelas(lista: List<Pair<String, android.graphics.Rect>>) {
+            ativo?.let { s -> s.handler.post { s.seguir(lista) } }
+        }
+
         // chamado quando um painel ou barra do Sent aparece
         fun subirCursor() {
             ativo?.let { s -> s.handler.post { s.cursorPorCima() } }
@@ -640,8 +648,35 @@ class MolduraService : Service() {
                 criarBarra(t)
             } else {
                 if (b.arrastando && agora - b.ultMov > 3000) b.arrastando = false
-                if (!b.arrastando) atualizarBarra(b, t)
+                if (!b.arrastando && agora - ultSeguir > 600) atualizarBarra(b, t)
             }
+        }
+    }
+
+    private var ultSeguir = 0L
+
+    // posição ao vivo vinda da acessibilidade (o am stack demora)
+    fun seguir(lista: List<Pair<String, android.graphics.Rect>>) {
+        val agora = System.currentTimeMillis()
+        for (b in barras.values) {
+            if (b.arrastando) continue
+            var melhor: android.graphics.Rect? = null
+            var dist = Int.MAX_VALUE
+            for (item in lista) {
+                if (item.first != b.tarefa.pkg) continue
+                val r = item.second
+                val d = Math.abs(r.left - b.tarefa.l) + Math.abs(r.top - b.tarefa.t) +
+                    Math.abs(r.right - b.tarefa.r) + Math.abs(r.bottom - b.tarefa.b)
+                if (d < dist) {
+                    dist = d
+                    melhor = r
+                }
+            }
+            val r = melhor ?: continue
+            if (dist == 0) continue
+            if (r.width() >= largura * 0.92 && r.height() >= altura * 0.85) continue
+            ultSeguir = agora
+            atualizarBarra(b, MTarefa(b.tarefa.id, b.tarefa.pkg, r.left, r.top, r.right, r.bottom))
         }
     }
 
@@ -773,7 +808,7 @@ class MolduraService : Service() {
         val b = MBarra(t.id, v, lp, t, false, 0L)
 
         val titulo = TextView(this)
-        titulo.text = Atalhos.nomeDe(this, t.pkg) + "   v1.2"
+        titulo.text = Atalhos.nomeDe(this, t.pkg) + "   v1.3"
         titulo.setTextColor(Color.WHITE)
         titulo.textSize = 12f
         titulo.maxLines = 1
@@ -976,6 +1011,9 @@ class MolduraService : Service() {
     }
 
     private fun telaDeDedo(): Boolean {
+        val c = TeclaService.ultClasse
+        val u = TeclaService.ultPacote
+        if (c.contains("Recents", true) || u.contains("quickstep")) return true
         val p = TeclaService.instancia?.pacoteAgora() ?: TeclaService.topo
         return p.contains("launcher") || p.contains("quickstep") || p == "com.android.systemui"
     }
