@@ -52,6 +52,13 @@ class TeclaService : AccessibilityService() {
 
         @Volatile
         var ultClasse = ""
+
+        // recentes (ou a tela de outro launcher): aí vale o cursor do Android
+        fun emRecentes(pk: String, cl: String): Boolean {
+            if (pk == "com.meuapp.fps") return false
+            return cl.contains("Recents", true) || pk.contains("quickstep") ||
+                pk.contains("launcher")
+        }
     }
 
     private var wm: WindowManager? = null
@@ -175,6 +182,7 @@ class TeclaService : AccessibilityService() {
             if (pk != null && (cl.endsWith("Activity") || cl.contains("Recents"))) {
                 ultPacote = pk
                 ultClasse = cl
+                MolduraService.recentes(emRecentes(pk, cl))
             }
             handler.removeCallbacks(vigiaRun)
             handler.postDelayed(vigiaRun, 250)
