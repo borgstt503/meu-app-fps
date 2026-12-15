@@ -45,6 +45,13 @@ class TeclaService : AccessibilityService() {
         // app que está na frente agora
         @Volatile
         var topo = ""
+
+        // última tela (activity) que abriu: serve para saber se são os recentes
+        @Volatile
+        var ultPacote = ""
+
+        @Volatile
+        var ultClasse = ""
     }
 
     private var wm: WindowManager? = null
@@ -126,10 +133,56 @@ class TeclaService : AccessibilityService() {
         MolduraService.subirCursor()
     }
 
+    private val cachePkg = HashMap<Int, String>()
+
+    private fun pacoteDe(j: AccessibilityWindowInfo): String? {
+        cachePkg[j.id]?.let { return it }
+        val p = try {
+            j.root?.packageName?.toString()
+        } catch (e: Throwable) {
+            null
+        }
+        if (p != null) {
+            if (cachePkg.size > 200) cachePkg.clear()
+            cachePkg[j.id] = p
+        }
+        return p
+    }
+
+    // manda a posição das janelas para a moldura, sem esperar o Shizuku
+    private fun seguirJanelas() {
+        if (!MolduraService.temBarras()) return
+        val lista = ArrayList<Pair<String, android.graphics.Rect>>()
+        try {
+            for (j in windows) {
+                if (j.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val pk = pacoteDe(j) ?: continue
+                val r = android.graphics.Rect()
+                j.getBoundsInScreen(r)
+                lista.add(Pair(pk, r))
+            }
+        } catch (e: Throwable) {
+            return
+        }
+        MolduraService.seguirJanelas(lista)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        val tipo = event?.eventType ?: return
+        if (tipo == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pk = event.packageName?.toString()
+            val cl = event.className?.toString() ?: ""
+            if (pk != null && (cl.endsWith("Activity") || cl.contains("Recents"))) {
+                ultPacote = pk
+                ultClasse = cl
+            }
             handler.removeCallbacks(vigiaRun)
             handler.postDelayed(vigiaRun, 250)
+        }
+        if (tipo == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            tipo == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) {
+            seguirJanelas()
         }
     }
 
