@@ -571,6 +571,7 @@ class DesktopActivity : Activity() {
         val itens = listOf(
             ItemMenu("Trocar plano de fundo") { escolherFundo() },
             ItemMenu("Fundo animado") { menuFundoAnimado() },
+            ItemMenu("Barra de navegação") { TeclaService.alternarNavegacao(this) },
             ItemMenu("Fundo padrão") { fundoPadrao() },
             ItemMenu("Cor do tema: " + Atalhos.nomesTema[Atalhos.indiceTema(this)]) { escolherTema() },
             ItemMenu("Gerenciador de tarefas") { abrirTela(GerenciadorActivity::class.java) },
@@ -941,6 +942,7 @@ class DesktopActivity : Activity() {
                     },
                     linhaCfg("Trocar fundo", null) { escolherFundo() },
                     linhaCfg("Fundo animado", null) { menuFundoAnimado() },
+                    linhaCfg("Barra de navegação (Shift+F1)", null) { TeclaService.alternarNavegacao(this) },
                     linhaCfg("Fundo padrão", null) { fundoPadrao() }
                 )
             )
