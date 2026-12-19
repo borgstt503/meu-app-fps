@@ -655,6 +655,31 @@ class MolduraService : Service() {
                 if (!b.arrastando && agora - ultSeguir > 600) atualizarBarra(b, t)
             }
         }
+        fixarNoTopo(lista)
+    }
+
+    private var ultFixar = 0L
+
+    // se um app em tela cheia cobriu as janelas, traz as janelas de volta para a frente
+    private fun fixarNoTopo(lista: List<MTarefa>) {
+        if (!Atalhos.getB(this, "fixar_topo", true)) return
+        val agora = System.currentTimeMillis()
+        if (agora - ultFixar < 2500 || lista.isEmpty()) return
+        val frente = TeclaService.ultPacote
+        if (frente.isEmpty() || frente == packageName || frente == homePkg ||
+            frente == "com.android.systemui" || frente.contains("inputmethod") ||
+            TeclaService.emRecentes(frente, TeclaService.ultClasse)
+        ) return
+        if (lista.any { it.pkg == frente }) return
+        val pacotes = lista.map { it.pkg }.distinct()
+        ultFixar = agora
+        worker?.post {
+            for (pkg in pacotes) {
+                val comp = packageManager.getLaunchIntentForPackage(pkg)
+                    ?.component?.flattenToShortString() ?: continue
+                Atalhos.rodar("am start -n " + comp + " --windowingMode 5 -f 0x10000000 2>&1")
+            }
+        }
     }
 
     private var ultSeguir = 0L
