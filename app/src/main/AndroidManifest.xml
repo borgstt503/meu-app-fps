@@ -125,6 +125,7 @@
 
         <activity
             android:name=".PermissoesActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:exported="false" />
 
         <activity
