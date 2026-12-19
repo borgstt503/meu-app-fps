@@ -377,42 +377,23 @@ object PrimeiraVez {
         aberta = null
         if (adiado || Atalhos.getB(a, "perm_ok", false)) return
 
-        val rodando = try {
-            Shizuku.pingBinder()
-        } catch (e: Throwable) {
-            false
-        }
         val acc = Settings.Secure.getString(
             a.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: ""
-
-        if (!Atalhos.shizukuOk()) {
-            if (rodando) {
-                pedir(a, "Permitir o Shizuku", "Toque em Permitir e aceite o pedido.", "Permitir") {
-                    Shizuku.requestPermission(1)
-                }
-            } else {
-                pedir(a, "Ative o Shizuku", "Abra o Shizuku, toque em Iniciar e volte aqui.", "Abrir Shizuku") {
-                    Atalhos.abrirNormal(a, "moe.shizuku.privileged.api")
-                }
-            }
-        } else if (!Settings.canDrawOverlays(a)) {
-            pedir(a, "Exibir sobre outros apps", "Necessário para o cursor e as janelas.", "Permitir") {
-                a.startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + a.packageName)
-                    )
-                )
-            }
-        } else if (!acc.contains(a.packageName + "/")) {
-            pedir(a, "Ative o Sent atalhos", "Na Acessibilidade, ligue o Sent atalhos.", "Ativar") {
-                a.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
-        } else {
+        val falta = !Atalhos.shizukuOk() || !Settings.canDrawOverlays(a) ||
+            !acc.contains(a.packageName + "/")
+        if (!falta) {
             Atalhos.setB(a, "perm_ok", true)
+            return
         }
+        if (mostrouPainel) return
+        mostrouPainel = true
+        val i = Intent(a, PermissoesActivity::class.java)
+        i.putExtra("auto", true)
+        a.startActivity(i)
     }
+
+    private var mostrouPainel = false
 
     private fun pedir(a: Activity, titulo: String, texto: String, botao: String, acao: () -> Unit) {
         aberta = AlertDialog.Builder(a)
