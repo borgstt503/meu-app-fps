@@ -11,8 +11,8 @@ android {
         applicationId = "com.meuapp.fps"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.7"
+        versionCode = 8
+        versionName = "1.8"
     }
 
     compileOptions {
