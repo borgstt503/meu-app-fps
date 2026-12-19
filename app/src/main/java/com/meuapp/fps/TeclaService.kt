@@ -368,8 +368,49 @@ class TeclaService : AccessibilityService() {
             x.contains("firefox") || x.contains("brave") || x.contains("edge")
     }
 
+    private fun digitando(): Boolean {
+        return try {
+            rootInActiveWindow?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) != null
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val k = event.keyCode
+        val mais = k == KeyEvent.KEYCODE_PLUS || k == KeyEvent.KEYCODE_NUMPAD_ADD ||
+            (k == KeyEvent.KEYCODE_EQUALS && event.isShiftPressed)
+        val menos = k == KeyEvent.KEYCODE_MINUS || k == KeyEvent.KEYCODE_NUMPAD_SUBTRACT
+        if ((mais || menos) && !event.isCtrlPressed && !event.isAltPressed) {
+            // não atrapalha quando está digitando num campo de texto
+            if (digitando()) return false
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                am.adjustStreamVolume(
+                    android.media.AudioManager.STREAM_MUSIC,
+                    if (mais) android.media.AudioManager.ADJUST_RAISE
+                    else android.media.AudioManager.ADJUST_LOWER,
+                    android.media.AudioManager.FLAG_SHOW_UI
+                )
+            }
+            return true
+        }
+        if (k == KeyEvent.KEYCODE_ESCAPE && !event.isShiftPressed && !event.isCtrlPressed &&
+            !event.isAltPressed
+        ) {
+            if (digitando()) return false
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                val ligar = !Atalhos.getB(this, "cursor_cap", false)
+                val i = Intent(this, MolduraService::class.java)
+                i.putExtra("acao", if (ligar) "cursor_on" else "cursor_off")
+                try {
+                    startForegroundService(i)
+                } catch (e: Throwable) {
+                }
+                Atalhos.aviso(this, if (ligar) "Cursor próprio ligado" else "Cursor próprio desligado")
+            }
+            return true
+        }
         val tratar = k == KeyEvent.KEYCODE_F1 || k == KeyEvent.KEYCODE_F2 ||
             k == KeyEvent.KEYCODE_F3 || k == KeyEvent.KEYCODE_F4 ||
             k == KeyEvent.KEYCODE_F5 || k == KeyEvent.KEYCODE_F6 ||
