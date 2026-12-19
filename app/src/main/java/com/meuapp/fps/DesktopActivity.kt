@@ -943,6 +943,11 @@ class DesktopActivity : Activity() {
                     linhaCfg("Trocar fundo", null) { escolherFundo() },
                     linhaCfg("Fundo animado", null) { menuFundoAnimado() },
                     linhaCfg("Barra de navegação (Shift+F1)", null) { TeclaService.alternarNavegacao(this) },
+                    linhaSwitch(
+                        "Janela flutuante sempre no topo",
+                        { Atalhos.getB(this, "fixar_topo", true) },
+                        { Atalhos.setB(this, "fixar_topo", !Atalhos.getB(this, "fixar_topo", true)) }
+                    ),
                     linhaCfg("Fundo padrão", null) { fundoPadrao() }
                 )
             )
