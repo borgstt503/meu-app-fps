@@ -379,8 +379,23 @@ class PermissoesActivity : Activity() {
         resumo.setPadding(dp(4), dp(14), 0, dp(4))
         c.addView(resumo)
 
+        val feitas = lista.count { it.ok }
+        if (feitas > 0 && feitas < lista.size) {
+            val f = texto("✓ $feitas já ativadas", 12f, verde, true)
+            f.setPadding(dp(4), 0, 0, dp(2))
+            c.addView(f)
+        }
+        if (feitas == lista.size) {
+            val t = texto("Tudo ativado ✓", 17f, verde, true)
+            t.gravity = Gravity.CENTER
+            t.setPadding(0, dp(24), 0, dp(16))
+            c.addView(t)
+            if (intent.getBooleanExtra("auto", false)) {
+                c.postDelayed({ if (!isFinishing) finish() }, 1200)
+            }
+        }
         var grupoAtual = ""
-        for (p in lista) {
+        for (p in lista.filter { !it.ok || ocupado }) {
             if (p.grupo != grupoAtual) {
                 grupoAtual = p.grupo
                 val gt = texto(grupoAtual, 11f, violeta, true)
@@ -450,18 +465,26 @@ class PermissoesActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = fundoA
-        window.navigationBarColor = fundoA
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.parseColor("#99000000")))
+
+        val tela = android.widget.FrameLayout(this)
+        tela.setOnClickListener { finish() }
 
         val scroll = ScrollView(this)
         scroll.background = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(fundoA, fundoB)
-        )
+        ).also {
+            it.cornerRadius = dp(24).toFloat()
+            it.setStroke(dp(1), borda)
+        }
+        scroll.isClickable = true
+        scroll.clipToOutline = true
+        scroll.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
 
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(16), dp(16), dp(16), dp(28))
+        col.setPadding(dp(14), dp(14), dp(14), dp(18))
         scroll.addView(col)
 
         val c = LinearLayout(this)
@@ -469,7 +492,24 @@ class PermissoesActivity : Activity() {
         corpo = c
         col.addView(c)
 
-        setContentView(scroll)
+        val dm = resources.displayMetrics
+        val largura = minOf(dm.widthPixels - dp(32), dp(560))
+        val altura = minOf(dm.heightPixels - dp(48), dp(620))
+        val lp = android.widget.FrameLayout.LayoutParams(
+            largura, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
+        )
+        lp.height = android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
+        tela.addView(scroll, lp)
+        scroll.viewTreeObserver.addOnGlobalLayoutListener {
+            if (scroll.height > altura) {
+                val l2 = scroll.layoutParams
+                l2.height = altura
+                scroll.layoutParams = l2
+            }
+        }
+
+        val scrollFinal = tela
+        setContentView(scrollFinal)
         try {
             Shizuku.addRequestPermissionResultListener(ouvinteShizuku)
         } catch (e: Throwable) {
