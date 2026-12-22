@@ -574,8 +574,9 @@ class MolduraService : Service() {
             "taskId=(\\d+):\\s*([\\w.]+)(?:/\\S*)?\\s+bounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]"
         )
         val out = ArrayList<MTarefa>()
+        val escondidas = ArrayList<String>()
         for (ln in s.lines()) {
-            if (ln.contains("visible=false")) continue
+            val oculta = ln.contains("visible=false")
             val m = reg.find(ln) ?: continue
             val g = m.groupValues
             val id = g[1].toInt()
@@ -590,8 +591,14 @@ class MolduraService : Service() {
             // tela cheia não tem moldura
             if (w >= largura * 0.92 && h >= altura * 0.85) continue
             if (w < dp(100) || h < dp(60)) continue
+            if (oculta) {
+                // janela flutuante coberta por outro app
+                escondidas.add(pkg)
+                continue
+            }
             out.add(MTarefa(id, pkg, l, t, r, b))
         }
+        ocultasPkgs = escondidas
         return out
     }
 
@@ -660,24 +667,34 @@ class MolduraService : Service() {
 
     private var ultFixar = 0L
 
+    @Volatile
+    private var ocultasPkgs: List<String> = emptyList()
+
+    // janelas flutuantes vistas por último, para saber quais acabaram de ser cobertas
+    private val vistasFlut = HashMap<String, Long>()
+
     // se um app em tela cheia cobriu as janelas, traz as janelas de volta para a frente
     private fun fixarNoTopo(lista: List<MTarefa>) {
-        if (!Atalhos.getB(this, "fixar_topo", true)) return
         val agora = System.currentTimeMillis()
-        if (agora - ultFixar < 2500 || lista.isEmpty()) return
-        val frente = TeclaService.ultPacote
+        for (t in lista) vistasFlut[t.pkg] = agora
+        if (!Atalhos.getB(this, "fixar_topo", true)) return
+        if (agora - ultFixar < 1500) return
+        val cobertas = ocultasPkgs.filter { p ->
+            (vistasFlut[p] ?: 0L) > agora - 8000 && lista.none { it.pkg == p }
+        }.distinct()
+        if (cobertas.isEmpty()) return
+        val frente = TeclaService.instancia?.pacoteAgora() ?: TeclaService.ultPacote
         if (frente.isEmpty() || frente == packageName || frente == homePkg ||
             frente == "com.android.systemui" || frente.contains("inputmethod") ||
+            frente.contains("launcher") || frente.contains("quickstep") ||
             TeclaService.emRecentes(frente, TeclaService.ultClasse)
         ) return
-        if (lista.any { it.pkg == frente }) return
-        val pacotes = lista.map { it.pkg }.distinct()
         ultFixar = agora
         worker?.post {
-            for (pkg in pacotes) {
+            for (pkg in cobertas) {
                 val comp = packageManager.getLaunchIntentForPackage(pkg)
                     ?.component?.flattenToShortString() ?: continue
-                Atalhos.rodar("am start -n " + comp + " --windowingMode 5 -f 0x10000000 2>&1")
+                Atalhos.rodar("am start -n " + comp + " --windowingMode 5 -f 0x10020000 2>&1")
             }
         }
     }
