@@ -482,11 +482,11 @@ class SentApp : Application() {
                 }
             }
 
-            override fun onActivityPaused(a: Activity) {
+            override fun onActivityPaused(a: Activity) {}
+
+            override fun onActivityStopped(a: Activity) {
                 VideoFundo.parar(a)
             }
-
-            override fun onActivityStopped(a: Activity) {}
 
             override fun onActivitySaveInstanceState(a: Activity, o: Bundle) {}
 
