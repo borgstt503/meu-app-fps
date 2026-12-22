@@ -136,7 +136,7 @@ class PermissoesActivity : Activity() {
                 else if (rodando) "Rodando. Falta autorizar o Sent"
                 else "Desligado. Abra o Shizuku e toque em Iniciar",
                 shOk,
-                if (rodando) "Autorizar" else "Abrir",
+                if (rodando) "Conceder" else "Abrir",
                 null
             ) { pedirShizuku() }
         )
@@ -147,7 +147,7 @@ class PermissoesActivity : Activity() {
                 "Sobrepor a outros apps",
                 "Janelas flutuantes, barra de tarefas, contador de FPS e cursor",
                 Settings.canDrawOverlays(this),
-                "Ativar",
+                "Conceder",
                 { sh("appops set $pk SYSTEM_ALERT_WINDOW allow") }
             ) {
                 abrirConfig(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$pk")))
@@ -162,7 +162,7 @@ class PermissoesActivity : Activity() {
                 "Teclas e atalhos (Acessibilidade)",
                 "Teclas F1 a F12, barra de tarefas, gesto da borda e barra das janelas",
                 acc.contains("$pk/"),
-                "Ativar",
+                "Conceder",
                 {
                     val atual = Settings.Secure.getString(
                         contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
@@ -180,7 +180,7 @@ class PermissoesActivity : Activity() {
                 "Modificar configurações do sistema",
                 "Brilho, rotação e ajustes de tela do desktop",
                 Settings.System.canWrite(this),
-                "Ativar",
+                "Conceder",
                 { sh("appops set $pk WRITE_SETTINGS allow") }
             ) {
                 abrirConfig(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$pk")))
@@ -194,7 +194,7 @@ class PermissoesActivity : Activity() {
                 "Acesso a todos os arquivos",
                 "Gerenciador de arquivos, imagens de fundo, cursor e backups",
                 arquivos,
-                "Ativar",
+                "Conceder",
                 { sh("appops set $pk MANAGE_EXTERNAL_STORAGE allow") }
             ) {
                 abrirConfig(
@@ -209,7 +209,7 @@ class PermissoesActivity : Activity() {
                 "Instalar apps desconhecidos",
                 "Instalar APKs pelo gerenciador de arquivos",
                 packageManager.canRequestPackageInstalls(),
-                "Ativar",
+                "Conceder",
                 { sh("appops set $pk REQUEST_INSTALL_PACKAGES allow") }
             ) {
                 abrirConfig(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$pk")))
@@ -223,7 +223,7 @@ class PermissoesActivity : Activity() {
                 "Janelas flutuantes livres",
                 "Abre apps reais em janela. Depois de ativar, reinicie o celular",
                 livres,
-                "Ativar",
+                "Conceder",
                 {
                     sh("settings put global enable_freeform_support 1")
                     sh("settings put global force_resizable_activities 1")
@@ -239,7 +239,7 @@ class PermissoesActivity : Activity() {
                 "Bateria sem restrição",
                 "Evita que o Android feche o Sent em segundo plano",
                 pm.isIgnoringBatteryOptimizations(pk),
-                "Ativar",
+                "Conceder",
                 { sh("dumpsys deviceidle whitelist +$pk") },
                 null
             )
@@ -254,7 +254,7 @@ class PermissoesActivity : Activity() {
                 "Launcher padrão",
                 "O Sent como tela inicial do celular",
                 rh?.activityInfo?.packageName == pk,
-                "Ativar",
+                "Conceder",
                 { sh("cmd package set-home-activity $pk/.DesktopActivity") }
             ) { abrirConfig(Intent(Settings.ACTION_HOME_SETTINGS)) }
         )
@@ -333,11 +333,16 @@ class PermissoesActivity : Activity() {
         val cab = LinearLayout(this)
         cab.orientation = LinearLayout.HORIZONTAL
         cab.gravity = Gravity.CENTER_VERTICAL
-        cab.background = arred(cartao, 16, borda)
+        cab.background = arred(Color.parseColor("#5B21B6"), 16)
         cab.setPadding(dp(16), dp(14), dp(16), dp(14))
         val escudo = texto("🛡", 22f, violetaClaro, false)
         escudo.setPadding(0, 0, dp(12), 0)
-        val tit = texto("Central de permissões", 19f, Color.WHITE, true)
+        val ver = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (e: Throwable) {
+            ""
+        }
+        val tit = texto("Central de permissões  v$ver", 19f, Color.WHITE, true)
         tit.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         val fechar = texto("✕", 20f, violetaClaro, false)
         fechar.setPadding(dp(10), 0, dp(4), 0)
@@ -380,11 +385,6 @@ class PermissoesActivity : Activity() {
         c.addView(resumo)
 
         val feitas = lista.count { it.ok }
-        if (feitas > 0 && feitas < lista.size) {
-            val f = texto("✓ $feitas já ativadas", 12f, verde, true)
-            f.setPadding(dp(4), 0, 0, dp(2))
-            c.addView(f)
-        }
         if (feitas == lista.size) {
             val t = texto("Tudo ativado ✓", 17f, verde, true)
             t.gravity = Gravity.CENTER
@@ -395,7 +395,7 @@ class PermissoesActivity : Activity() {
             }
         }
         var grupoAtual = ""
-        for (p in lista.filter { !it.ok || ocupado }) {
+        for (p in lista) {
             if (p.grupo != grupoAtual) {
                 grupoAtual = p.grupo
                 val gt = texto(grupoAtual, 11f, violeta, true)
@@ -432,7 +432,14 @@ class PermissoesActivity : Activity() {
         col.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         col.addView(texto(p.titulo, 15f, Color.WHITE, true))
         col.addView(texto(p.sub, 12f, textoSuave, false))
-        col.addView(texto(if (p.ok) "Ativada" else "Desativada", 12f, if (p.ok) verde else vermelho, true))
+        col.addView(
+            texto(
+                if (p.ok) "Ativada"
+                else if (p.titulo == "Shizuku") "Pendente: autorize o Sent no Shizuku"
+                else "Pendente: o Shizuku concede com um toque",
+                12f, if (p.ok) verde else ambar, true
+            )
+        )
 
         l.addView(ponto)
         l.addView(col)
