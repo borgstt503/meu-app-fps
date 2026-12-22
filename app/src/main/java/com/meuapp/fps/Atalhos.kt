@@ -103,7 +103,8 @@ object Atalhos {
         Pair("monospace", "Monoespaçada"),
         Pair("serif-monospace", "Serifada mono"),
         Pair("casual", "Casual"),
-        Pair("cursive", "Cursiva")
+        Pair("cursive", "Cursiva"),
+        Pair("custom", "Minha fonte (importada)")
     )
 
     val cursores = listOf(
@@ -117,7 +118,7 @@ object Atalhos {
     val escalas = floatArrayOf(0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f, 1.15f, 1.3f)
     val nomesEscala = listOf("40%", "50%", "60%", "70%", "80%", "90%", "100%", "115%", "130%")
 
-    val nomesTema = listOf("Roxo", "Azul", "Verde", "Vermelho", "Laranja", "Rosa", "Ciano", "Cinza")
+    val nomesTema = listOf("Roxo", "Azul", "Verde", "Vermelho", "Laranja", "Rosa", "Ciano", "Cinza", "Personalizada (paleta)")
     private val acentos = listOf("#B388FF", "#64B5F6", "#69F0AE", "#FF6B6B", "#FFAB40", "#FF80AB", "#4DD0E1", "#B0BEC5")
     private val fundosTema = listOf("#150E26", "#0D1726", "#0D2018", "#260E0E", "#26180D", "#260E1A", "#0D2326", "#1A1A1A")
     private val cartoesTema = listOf("#2A1F47", "#1C2D4A", "#1B3A2B", "#4A1F1F", "#4A331F", "#4A1F35", "#1F434A", "#2E2E2E")
@@ -159,12 +160,36 @@ object Atalhos {
     fun assinatura(c: Context): String {
         val p = prefs(c)
         return listOf(
-            p.getInt("tema", 0), p.getInt("fonte", 0), p.getInt("escala2", 6),
+            p.getInt("tema", 0), p.getInt("tema_cor", 0), p.getInt("fonte", 0), p.getInt("escala2", 6),
             p.getInt("cursor", 0), p.getInt("jan_tam", 1),
             p.getFloat("fundo_zoom", 1f), p.getFloat("fundo_ox", 0f), p.getFloat("fundo_oy", 0f),
             File(c.filesDir, "fundo.img").lastModified(),
-            File(c.filesDir, "cursor.img").lastModified()
+            File(c.filesDir, "cursor.img").lastModified(),
+            File(c.filesDir, "fonte_custom.ttf").lastModified()
         ).joinToString("|")
+    }
+
+    // cores do tema personalizado, calculadas a partir de uma cor escolhida na paleta
+    fun derivar(base: Int, tipo: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(base, hsv)
+        val h = hsv[0]
+        val sat = hsv[1]
+        val v = hsv[2]
+        return when (tipo) {
+            0 -> Color.HSVToColor(floatArrayOf(h, sat, Math.max(v, 0.6f)))
+            1 -> Color.HSVToColor(floatArrayOf(h, Math.min(sat, 0.75f) * 0.7f, 0.15f))
+            2 -> Color.HSVToColor(floatArrayOf(h, Math.min(sat, 0.75f) * 0.6f, 0.29f))
+            3 -> Color.HSVToColor(floatArrayOf(h, Math.min(sat, 0.75f) * 0.6f, 0.48f))
+            4 -> Color.HSVToColor(floatArrayOf(h, Math.min(sat, 0.5f) * 0.3f, 0.84f))
+            else -> Color.HSVToColor(floatArrayOf(h, Math.min(sat, 0.5f) * 0.18f, 1f))
+        }
+    }
+
+    private fun tom(c: Context, lista: List<String>, tipo: Int): Int {
+        val i = indiceTema(c)
+        if (i < lista.size) return Color.parseColor(lista[i])
+        return derivar(getI(c, "tema_cor", Color.parseColor("#B388FF")), tipo)
     }
 
     fun indiceTema(c: Context): Int {
@@ -172,27 +197,27 @@ object Atalhos {
     }
 
     fun acento(c: Context): Int {
-        return Color.parseColor(acentos[indiceTema(c)])
+        return tom(c, acentos, 0)
     }
 
     fun fundoTema(c: Context): Int {
-        return Color.parseColor(fundosTema[indiceTema(c)])
+        return tom(c, fundosTema, 1)
     }
 
     fun cartaoTema(c: Context): Int {
-        return Color.parseColor(cartoesTema[indiceTema(c)])
+        return tom(c, cartoesTema, 2)
     }
 
     fun bordaTema(c: Context): Int {
-        return Color.parseColor(bordasTema[indiceTema(c)])
+        return tom(c, bordasTema, 3)
     }
 
     fun suaveTema(c: Context): Int {
-        return Color.parseColor(suavesTema[indiceTema(c)])
+        return tom(c, suavesTema, 4)
     }
 
     fun claroTema(c: Context): Int {
-        return Color.parseColor(clarosTema[indiceTema(c)])
+        return tom(c, clarosTema, 5)
     }
 
     fun comAlfa(cor: Int, a: Int): Int {
@@ -241,8 +266,33 @@ object Atalhos {
         return base.createConfigurationContext(cfg)
     }
 
+    private var tfCustom: Typeface? = null
+    private var tfCustomMarca = 0L
+
+    fun arquivoFonte(c: Context): File {
+        return File(c.filesDir, "fonte_custom.ttf")
+    }
+
+    fun typefaceCustom(c: Context): Typeface? {
+        val f = arquivoFonte(c)
+        if (!f.exists()) return null
+        if (tfCustom != null && tfCustomMarca == f.lastModified()) return tfCustom
+        return try {
+            val t = Typeface.createFromFile(f)
+            tfCustom = t
+            tfCustomMarca = f.lastModified()
+            t
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
     fun typeface(c: Context): Typeface {
-        return Typeface.create(fontes[indiceFonte(c)].first, Typeface.NORMAL)
+        val i = indiceFonte(c)
+        if (i == fontes.size - 1) {
+            return typefaceCustom(c) ?: Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        return Typeface.create(fontes[i].first, Typeface.NORMAL)
     }
 
     fun aplicarFonte(v: View, tf: Typeface) {
@@ -253,11 +303,17 @@ object Atalhos {
     }
 
     fun escolher(a: Activity, titulo: String, opcoes: List<String>, aoEscolher: (Int) -> Unit) {
+        if (titulo == "Fonte") {
+            a.startActivity(Intent(a, FonteActivity::class.java))
+            return
+        }
         AlertDialog.Builder(a)
             .setTitle(titulo)
             .setItems(opcoes.toTypedArray()) { _, i ->
                 if (titulo == "Cursor" && i == 4) {
                     a.startActivity(Intent(a, CursorActivity::class.java))
+                } else if (titulo == "Cor do tema" && i == 8) {
+                    PaletaCor.mostrar(a)
                 } else {
                     aoEscolher(i)
                 }
