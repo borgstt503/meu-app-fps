@@ -90,6 +90,38 @@ object VideoFundo {
         }
         val content = a.findViewById<ViewGroup>(android.R.id.content) ?: return
         content.findViewWithTag<View>("sent_video")?.let { content.removeView(it) }
+        content.findViewWithTag<View>("sent_poster")?.let { content.removeView(it) }
+    }
+
+    // primeiro quadro do vídeo, para o fundo não ficar vazio enquanto o vídeo carrega
+    fun quadro(c: android.content.Context): android.graphics.Bitmap? {
+        val arq = File(c.filesDir, "fundo_anim.mp4")
+        if (!arq.exists()) return null
+        val cache = File(c.filesDir, "fundo_anim_quadro.jpg")
+        try {
+            if (cache.exists() && cache.lastModified() >= arq.lastModified()) {
+                return android.graphics.BitmapFactory.decodeFile(cache.path)
+            }
+            val r = android.media.MediaMetadataRetriever()
+            r.setDataSource(arq.path)
+            val b = r.getFrameAtTime(0)
+            r.release()
+            if (b != null) {
+                java.io.FileOutputStream(cache).use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+            }
+            return b
+        } catch (e: Throwable) {
+            return null
+        }
+    }
+
+    fun poster(c: android.content.Context): android.widget.ImageView? {
+        val b = quadro(c) ?: return null
+        val iv = android.widget.ImageView(c)
+        iv.setImageBitmap(b)
+        iv.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+        iv.tag = "sent_poster"
+        return iv
     }
 
     fun ligar(a: Activity, content: ViewGroup) {
@@ -99,8 +131,16 @@ object VideoFundo {
         if (!arq.exists()) return
         val tv = TextureView(a)
         tv.tag = "sent_video"
+        poster(a)?.let {
+            content.addView(
+                it, 0,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
         content.addView(
-            tv, 0,
+            tv, if (content.findViewWithTag<View>("sent_poster") != null) 1 else 0,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
             )
