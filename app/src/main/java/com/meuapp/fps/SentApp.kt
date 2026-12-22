@@ -456,14 +456,30 @@ class SentApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // guarda o erro quando o app fecha sozinho, para mostrar na próxima vez
+        val anterior = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                File(filesDir, "erro.txt").writeText(
+                    "v" + try { packageManager.getPackageInfo(packageName, 0).versionName } catch (x: Throwable) { "?" } +
+                        "\n" + android.util.Log.getStackTraceString(e)
+                )
+            } catch (x: Throwable) {
+            }
+            anterior?.uncaughtException(t, e)
+        }
         registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, s: Bundle?) {}
 
             override fun onActivityStarted(a: Activity) {}
 
             override fun onActivityResumed(a: Activity) {
+                mostrarErro(a)
                 Aparencia.aplicar(a)
-                PrimeiraVez.mostrar(a)
+                try {
+                    PrimeiraVez.mostrar(a)
+                } catch (e: Throwable) {
+                }
             }
 
             override fun onActivityPaused(a: Activity) {
@@ -476,5 +492,20 @@ class SentApp : Application() {
 
             override fun onActivityDestroyed(a: Activity) {}
         })
+    }
+
+    private fun mostrarErro(a: Activity) {
+        try {
+            val f = File(filesDir, "erro.txt")
+            if (!f.exists() || a.isFinishing) return
+            val t = f.readText()
+            f.delete()
+            AlertDialog.Builder(a)
+                .setTitle("O app fechou por causa deste erro")
+                .setMessage(t.take(1400))
+                .setPositiveButton("OK", null)
+                .show()
+        } catch (e: Throwable) {
+        }
     }
 }
