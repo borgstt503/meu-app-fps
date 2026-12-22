@@ -126,6 +126,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".FonteActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".PermissoesActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:exported="false" />
