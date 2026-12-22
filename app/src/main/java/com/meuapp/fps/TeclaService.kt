@@ -370,7 +370,8 @@ class TeclaService : AccessibilityService() {
 
     private fun digitando(): Boolean {
         return try {
-            rootInActiveWindow?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) != null
+            rootInActiveWindow?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+                ?.isEditable == true
         } catch (e: Throwable) {
             false
         }
@@ -379,7 +380,7 @@ class TeclaService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val k = event.keyCode
         val mais = k == KeyEvent.KEYCODE_PLUS || k == KeyEvent.KEYCODE_NUMPAD_ADD ||
-            (k == KeyEvent.KEYCODE_EQUALS && event.isShiftPressed)
+            k == KeyEvent.KEYCODE_EQUALS
         val menos = k == KeyEvent.KEYCODE_MINUS || k == KeyEvent.KEYCODE_NUMPAD_SUBTRACT
         if ((mais || menos) && !event.isCtrlPressed && !event.isAltPressed) {
             // não atrapalha quando está digitando num campo de texto
