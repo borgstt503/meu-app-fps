@@ -71,7 +71,13 @@ class DesktopActivity : Activity() {
         val r = raiz ?: return
         val tv = TextureView(this)
         videoView = tv
-        r.addView(tv, 0, FrameLayout.LayoutParams(
+        val pst = VideoFundo.poster(this)
+        if (pst != null) {
+            r.addView(pst, 0, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            ))
+        }
+        r.addView(tv, if (pst != null) 1 else 0, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
         tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -125,6 +131,7 @@ class DesktopActivity : Activity() {
         }
         player = null
         videoView?.let { raiz?.removeView(it) }
+        raiz?.findViewWithTag<View>("sent_poster")?.let { raiz?.removeView(it) }
         videoView = null
     }
 
