@@ -179,7 +179,11 @@ class PermissoesActivity : Activity() {
                 "ESSENCIAIS",
                 "Modificar configurações do sistema",
                 "Brilho, rotação e ajustes de tela do desktop",
-                Settings.System.canWrite(this),
+                try {
+                    Settings.System.canWrite(this)
+                } catch (e: Throwable) {
+                    false
+                },
                 "Conceder",
                 { sh("appops set $pk WRITE_SETTINGS allow") }
             ) {
@@ -208,7 +212,11 @@ class PermissoesActivity : Activity() {
                 "ESSENCIAIS",
                 "Instalar apps desconhecidos",
                 "Instalar APKs pelo gerenciador de arquivos",
-                packageManager.canRequestPackageInstalls(),
+                try {
+                    packageManager.canRequestPackageInstalls()
+                } catch (e: Throwable) {
+                    false
+                },
                 "Conceder",
                 { sh("appops set $pk REQUEST_INSTALL_PACKAGES allow") }
             ) {
